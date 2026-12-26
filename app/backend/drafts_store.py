@@ -210,7 +210,7 @@ def _concat(parts: list, out: Path, is_audio=False):
     return out
 
 
-def export_edit(payload: dict, comfy_url: str = None):
+def export_edit(payload: dict, comfy_url: str = None, persist: bool = True):
     """Render real edited video: cut -> concat -> original audio + clone voice -> mux."""
     did = str(payload.get('id') or '').strip()
     src = file_of(payload.get('source', ''))
@@ -283,18 +283,20 @@ def export_edit(payload: dict, comfy_url: str = None):
 
         cover = FILES / f'cov_{did or "new"}.jpg'
         make_cover(out, cover, min(0.15, max(0, total / 4)))
-        with _lock:
-            items = _load()
-            rec = next((x for x in items if x.get('id') == did), None)
-            if rec is None:
-                did = uuid.uuid4().hex[:12]
-                rec = dict(id=did, name='未命名剪辑', source=payload['source'])
-                items.append(rec)
-            rec.update(type='finished', name=(payload.get('name') or rec.get('name') or '未命名剪辑')[:32],
-                       updated=_now(), duration=round(total, 2), video=_url(out.name),
-                       cover=_url(cover.name) if cover.is_file() else rec.get('cover', ''),
-                       edit=dict(edit, clips=clips, voice=voice, mute_original=mute_original))
-            _save(items)
+        rec = dict(id=did or uuid.uuid4().hex[:12], name=(payload.get('name') or '未命名剪辑')[:32],
+                   type='finished', updated=_now(), duration=round(total, 2),
+                   source=payload['source'], video=_url(out.name),
+                   cover=_url(cover.name) if cover.is_file() else '',
+                   edit=dict(edit, clips=clips, voice=voice, mute_original=mute_original))
+        if persist:
+            with _lock:
+                items = _load()
+                old = next((x for x in items if x.get('id') == did), None)
+                if old is None:
+                    items.append(rec)
+                else:
+                    old.update(rec)
+                _save(items)
         return rec
     finally:
         shutil.rmtree(work, ignore_errors=True)

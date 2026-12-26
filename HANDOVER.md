@@ -1,6 +1,6 @@
 # 星瑤AI工坊 · 项目交接文档
 
-> 版本：v1.9（2026-12-26）｜维护者：YVMENGXINGYAO｜仓库：`YVMENGXINGYAO/xingyao-ai-studio`
+> 版本：v2.0（2026-12-26）｜维护者：YVMENGXINGYAO｜仓库：`YVMENGXINGYAO/xingyao-ai-studio`
 
 ## 1. 一句话概况
 
@@ -13,7 +13,7 @@
 | GitHub 仓库 | `https://github.com/YVMENGXINGYAO/xingyao-ai-studio`（公开，main 分支） |
 | GitHub Release | `https://github.com/YVMENGXINGYAO/xingyao-ai-studio/releases`（每版附 APK） |
 | 本地工作区 | `C:/Users/20755/WorkBuddy/2026-12-26-08-11-46/` |
-| 本机成品 APK | `app/星瑤AI工坊.apk`（v1.9，139917 字节） |
+| 本机成品 APK | `app/星瑤AI工坊.apk`（v2.0，手机本地存储 + ZIP 备份迁移） |
 | 发布源目录 | `release/xingyao-ai-studio/`（与 GitHub 仓库内容一致） |
 | 样片 | 工作区根 `style_sample_10s.mp4`、`AnimeFactory_local_sample.mp4`、`AnimeFactory_clone_sample.mp4`；仓库 `samples/` |
 | 交接文档 | 本文件，仓库根目录与工作区根目录各一份 |
@@ -46,15 +46,19 @@ CosyVoice2（8899）不常驻，由后端按需启动；**显存串行原则**�
 
 ```
 Android WebView (app.html, Bridge)
-   │  HTTP JSON / multipart
-   ▼
+   ├─ 手机本地私有目录 getFilesDir()/local/
+   │    ├─ data/*.json      人物库、草稿索引、音色样本索引、界面状态
+   │    └─ files/*          参考图、源视频、封面、成片、音色样本、ZIP 备份
+   │    └─ LocalFileProvider 通过 content:// 分享备份包
+   └─ HTTP JSON / multipart（仅 AI 算力与识别按需调用，不落盘用户资料）
+      ▼
 FastAPI (main.py :8000)
    ├─ /jobs ──────────────► pipeline.py ──► ComfyClient ──► ComfyUI :8188
    │                            │  (SD1.5 文生图/图生图 → Wan VACE 图生视频)
    │                            ├─► media.tts() ──► CosyVoice2 :8899 / edge-tts
    │                            └─► media.concat_shots() ──► FFmpeg（拼接/字幕/混音）
-   ├─ /drafts/* ──────────► drafts_store.py ──► drafts.json + FFmpeg 真剪辑导出
-   ├─ /characters/* ──────► characters_store.py ──► characters.json + characters/*.jpg
+   ├─ /characters/upload_ref  临时上传手机参考图供本次 AI 生成
+   ├─ /drafts/export_file     临时上传源视频渲染手机草稿（persist=False，用完即删）
    ├─ /tts/* , /voices ───► local_ai.py ──► CosyVoice2 / whisper-small
    └─ /asr ───────────────► asr_worker.py ──► whisper-small
 ```
@@ -78,18 +82,27 @@ FastAPI (main.py :8000)
 | POST | `/characters` | 新增人物（multipart：name/description/prompt/tags/ref） |
 | PUT/DELETE | `/characters/{id}` | 编辑/删除人物（内置角色不可删） |
 | GET | `/characters/files/{name}` | 人物参考图（672×384 JPEG） |
-| GET | `/voices` | 可用音色列表 |
+| POST | `/characters/upload_ref` | 手机本地人物参考图临时上传，仅用于本次 AI 生成 |
+| POST | `/drafts/export_file` | 手机本地草稿源视频临时上传并 FFmpeg 渲染，不写入 PC 草稿库 |
+| POST | `/drafts/cleanup/{name}` | 删除为手机草稿生成的临时渲染文件（`edit_*` / `cov_new*`） |
+| GET | `/voices` | 电脑端已注册的可用音色列表 |
 | POST | `/tts/clone/start\|stop` | 启停 CosyVoice2 引擎 |
 | POST | `/tts/clone` | 录入新克隆音色 |
 | POST | `/tts/speak` | 单句试听（默认女声或克隆） |
 | POST | `/asr` | whisper-small 识别字幕并生成分镜 |
 
-## 7. 数据持久化
+## 7. 数据持久化（v2.0 起以手机本地为准）
 
-- `app/backend/drafts/drafts.json` + `drafts/files/`：剪辑中工程与已成片索引、封面、片段缩略图。
-- `app/backend/characters.json` + `characters/`：人物形象库；参考图统一归一化 672×384 JPEG。
-- `app/backend/temp/voices/`：用户自录/导入的克隆音色参考音；`temp/` 下的中间帧与语音为缓存。
-- `app/backend/outputs/`：AI 生成与剪辑导出的成片，会被 `/drafts` 自动扫描登记为「已成片」。
+- **手机应用私有目录** `/data/user/0/com.animefactory/files/local/`：
+  - `data/characters.json`：人物形象库（名称、外观描述、英文提示词、标签、参考图文件名）。
+  - `data/drafts.json`：剪辑中工程与已成片索引（含片段裁剪区间、字幕、缩略图、源视频/成片文件名）。
+  - `data/voices.json`：手机保存的克隆音色元数据与音频样本文件名（含是否已同步到电脑）。
+  - `data/ui_state.json`：角色/画风/清晰度/比例/选中角色与音色。
+  - `files/*`：参考图（Canvas 归一化 672×384 JPEG）、源视频、封面、成片、音色样本、ZIP 备份包。
+  - `Bridge` 提供 `dataPut/dataGet/dataDel`、`fileBegin/fileAppend/fileEnd`（分片写大文件）、`fileChunk`（分片读）、`fileUri`、`fileSaveBase64`、`saveLocalVideo`、`storageInfo`、`exportBackup`、`importBackup`。
+  - 备份 ZIP 结构：`data/*.json` + `files/*`；导出时同时尝试写入公共 Downloads，并通过 `LocalFileProvider`（authority `com.animefactory.files`）调起系统分享；导入时校验路径白名单防止目录穿越。
+- **电脑端仅作为算力**：`/characters/upload_ref` 与 `/drafts/export_file` 只在生成/渲染期间临时接收图片或视频，完成后删除临时源视频并调用 `/drafts/cleanup/{name}` 清理渲染文件，`persist=False` 不写入 PC 草稿库。旧的 `/characters`、`/drafts/*` 接口保留兼容，不再作为手机端主存储。
+- `app/backend/outputs/`：AI 生成原始输出，手机端生成完成后立即拉取到手机本地草稿并可从 PC 清理。
 
 ## 8. 人物形象库（v1.8 新增）
 
@@ -106,6 +119,15 @@ FastAPI (main.py :8000)
 - **克隆音色新增**：「+ 新增」弹出音源页时填写音色名（默认自动生成），此流程下「录制音频 / 从视频提取 / 导入本地音频」统一走 `/tts/clone`，不再误走 ASR；后端 `/tts/clone` 用 FFmpeg 校验音频有效性与时长，返回 400 中文错误。
 - **Android 文件选择**：`MainActivity` 改用 `FileChooserParams.createIntent()` 尊重 accept 类型，支持 `RECORD_SOUND_ACTION` 录音，返回 URI 增加 `FLAG_GRANT_READ_URI_PERMISSION`，兼容小米文件选择器。
 - **分镜与台词**：点「AI生成」自动刷新人物库并默认选中内置角色；新增「清空填写」按钮，可将角色、画风与分镜一键清空后从头填写。
+
+## 8.2 v2.0 手机本地存储与换机迁移
+
+- **动机**：v1.9 人物形象库、草稿都依赖电脑后端；未连电脑时保存人物报「未连接电脑后端」。v2.0 将全部用户数据改为手机应用私有目录存储，断网也能新增/编辑人物、上传参考图、导入剪辑、自动保存草稿与离线导出成片。
+- **人物形象库**：内置「小八」参考图随 APK 打包为 `assets/ref_whale_maid.jpg`，首次启动自动写入本地人物库；新增/编辑参考图用 Canvas 归一化 672×384 JPEG 后存 `files/`，不再上传电脑保存。AI 生成时若有参考图，才通过 `/characters/upload_ref` 临时上传到电脑算力。
+- **本地草稿**：导入视频、封面、片段缩略图、剪辑区间、字幕、成片全部存手机；连电脑时「做好了」上传源视频到 `/drafts/export_file` 用 FFmpeg 渲染（含字幕与克隆配音），随后立刻拉回手机本地并清理电脑临时文件；断网时用 `canvas.captureStream + MediaRecorder` 离线合成（烧录字幕，不含配音）。AI 生成成片也立即拉回手机本地草稿。
+- **克隆音色**：新增音色时样本音频先存手机 `files/`，若在线则同步注册到电脑 CosyVoice2；离线时保存在手机，联网后点音色页「同步本地音色到电脑算力」补注册。
+- **换机迁移**：「我的 → 手机数据备份与换机迁移」→「导出数据包（ZIP）」生成 `xingyao_backup_YYYYMMDD_HHMM.zip` 并调起分享/写入 Downloads；新机安装同一签名 APK 后点「导入数据包」，选 ZIP 即恢复人物、参考图、草稿、成片、音色样本与界面设置。
+- **离线提示**：未连接电脑时不再弹打断式提示，仅显示「本地人物库/草稿/成片可正常使用；AI 生成与克隆合成需连接电脑」。
 
 ## 9. 构建与 GitHub 同步流程（后续必须遵守）
 
@@ -135,6 +157,8 @@ FastAPI (main.py :8000)
 - **真机连不上后端**：绝大多数是后端地址仍为 `10.0.2.2` 或手机与电脑不在同一网络；先看「我的」页是否显示「已连接」，再用 `start_all.bat` 打印的地址重新保存。Windows 防火墙首次可能拦截 8000 端口入站，需允许「专用网络」访问。
 - **6GB 显存耗时**：本机每镜约 3–4 分钟，建议先 1–2 镜试生成再扩分镜。
 - **Windows 路径**：`build_apk.py` 与 `download_models.py` 在仓库版已参数化，本机工作区版仍用绝对路径，二者不要混用。
+- **JDK 25 + D8 8.2.2 匿名类崩溃**：build-tools 34.0.0 的 d8 在编译 JDK25 `javac --release 8` 产出的匿名内部类时会报 `NullPointerException: Cannot invoke "String.length()" because "<parameter1>" is null`（`MainActivity$Bridge$1.class` 等）。解决办法：Java 代码里一律用具名静态内部类实现 `Runnable`/回调，不使用匿名内部类；`LocalFileProvider.java` 需加入 `build_apk.py` 的 javac 列表。
+- **file:// 页面访问本地文件**：WebView 需打开 `setAllowFileAccessFromFileURLs(true)`、`setAllowUniversalAccessFromFileURLs(true)` 和 `setAllowContentAccess(true)`，否则 `<img>/<video>` 无法加载 `file://` 私有文件，也无法把本地文件 multipart 上传到电脑后端。
 
 ## 11. 后续跟进清单
 

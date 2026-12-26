@@ -1,4 +1,6 @@
 """FastAPI service for the AI anime short-video APK."""
+import json
+import uuid
 from pathlib import Path
 from datetime import datetime
 import socket
@@ -158,6 +160,43 @@ def export_draft(req: DraftEditRequest):
         raise HTTPException(500, str(e)[:400])
 
 
+@app.post('/drafts/export_file')
+async def export_phone_draft(file: UploadFile = File(...), payload: str = Form('{}')):
+    """Render a phone-local draft: source video stays on the phone, only used for this render."""
+    try:
+        info = json.loads(payload or '{}')
+    except Exception:
+        raise HTTPException(400, 'invalid payload')
+    data = await file.read()
+    if not data or len(data) > 400 * 1024 * 1024:
+        raise HTTPException(400, 'empty or too large video')
+    ext = Path(file.filename or '').suffix.lower()
+    if ext not in ('.mp4', '.mov', '.m4v', '.webm', '.mkv', '.avi'):
+        ext = '.mp4'
+    name = 'phone_src_' + uuid.uuid4().hex[:10] + ext
+    p = drafts_store.FILES / name
+    p.write_bytes(data)
+    try:
+        info['source'] = '/drafts/files/' + name
+        return drafts_store.export_edit(info, comfy_url=pipeline.COMFY_URL['value'], persist=False)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    except Exception as e:
+        raise HTTPException(500, str(e)[:400])
+    finally:
+        p.unlink(missing_ok=True)
+
+
+@app.post('/drafts/cleanup/{filename}')
+def cleanup_render(filename: str):
+    """Remove a transient render produced for a phone-local draft."""
+    p = drafts_store.FILES / filename
+    if p.is_file() and p.parent == drafts_store.FILES and (
+            filename.startswith(('edit_', 'cov_new'))):
+        p.unlink(missing_ok=True)
+    return {'ok': True}
+
+
 @app.get('/drafts/{did}')
 def get_draft(did: str):
     rec = drafts_store.get_draft(did)
@@ -182,6 +221,18 @@ def get_output(filename: str):
 @app.get('/characters')
 def list_characters():
     return {'characters': characters_store.list_all()}
+
+
+@app.post('/characters/upload_ref')
+async def upload_phone_ref(ref: UploadFile = File(...)):
+    """Temporary upload of a phone-local character reference for AI generation only."""
+    data = await ref.read()
+    if not data or len(data) > 8 * 1024 * 1024:
+        raise HTTPException(400, 'empty or too large reference image')
+    url = characters_store.save_reference(data, 'phone')
+    if not url:
+        raise HTTPException(400, 'invalid reference image')
+    return {'reference': url}
 
 
 @app.get('/characters/files/{filename}')

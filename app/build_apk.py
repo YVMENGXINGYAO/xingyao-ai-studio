@@ -45,7 +45,8 @@ def main():
 
     rjava = gen / 'com' / 'animefactory' / 'R.java'
     sh(['javac', '--release', '8', '-g:none', '-Xlint:-options', '-cp', android_jar, '-d', classes,
-        rjava, SRC / 'src' / 'com' / 'animefactory' / 'MainActivity.java'])
+        rjava, SRC / 'src' / 'com' / 'animefactory' / 'MainActivity.java',
+        SRC / 'src' / 'com' / 'animefactory' / 'LocalFileProvider.java'])
     class_files = [p for p in classes.rglob('*.class')]
     sh([BT / 'd8.bat', '--output', dex, '--lib', android_jar, '--min-api', '24'] + class_files)
 

@@ -329,11 +329,12 @@ input[type=file]{display:none}
   <div class="home-page hidden" id="mine">
     <div class="mine-head">
       <div class="mine-avatar">漫</div>
-      <div><b>星瑤AI工坊</b><span>本机算力版 · v1.9</span></div>
+      <div><b>星瑤AI工坊</b><span>手机本地存储版 · v2.0</span></div>
     </div>
     <div class="mine-list">
       <div class="mine-row" onclick="openCharacterSheet()"><div><span class="ic"><svg><use href="#i-user"/></svg></span>人物形象库</div><svg><use href="#i-right"/></svg></div>
       <div class="mine-row" onclick="openVoiceSheet()"><div><span class="ic"><svg><use href="#i-mic"/></svg></span>我的克隆音色</div><svg><use href="#i-right"/></svg></div>
+      <div class="mine-row" onclick="openSheet('backupSheet')"><div><span class="ic"><svg><use href="#i-hd"/></svg></span>手机数据备份与换机迁移</div><svg><use href="#i-right"/></svg></div>
       <div class="mine-row" onclick="openSheet('settingSheet')"><div><span class="ic"><svg><use href="#i-settings"/></svg></span>后端与算力设置</div><svg><use href="#i-right"/></svg></div>
       <div class="mine-row" onclick="openSheet('clipSheet')"><div><span class="ic"><svg><use href="#i-ai"/></svg></span>分镜与台词模板</div><svg><use href="#i-right"/></svg></div>
     </div>
@@ -452,6 +453,7 @@ input[type=file]{display:none}
     </div>
     <div class="voice-grid" id="voiceGrid"></div>
     <div class="voice-status" id="voiceStatus">选择音色后点「生成配音」试听并写入当前镜头台词</div>
+    <button class="btn-ghost" style="width:100%;margin-top:6px" onclick="syncVoices()">同步本地音色到电脑算力</button>
   </div>
   <div class="sh-foot">
     <button class="btn-primary" id="speakBtn" onclick="speakPreview()">生成配音</button>
@@ -560,6 +562,17 @@ input[type=file]{display:none}
   </div>
 </div>
 
+<!-- 手机本地数据备份与换机迁移 -->
+<div class="sheet" id="backupSheet">
+  <div class="sh-head">手机本地数据备份<button class="close" onclick="closeSheets()"><svg class="s"><use href="#i-close"/></svg></button></div>
+  <div class="sh-body">
+    <div class="hint" style="margin-top:0">人物形象库、参考图、本地草稿、成片与克隆音色样本全部保存在本手机应用私有目录，不写入电脑。换手机时先导出 ZIP 数据包，传到新手机后再导入即可恢复。</div>
+    <button class="btn-primary" style="margin-top:14px" onclick="exportData()">导出数据包（ZIP）</button>
+    <button class="btn-ghost" style="width:100%;height:44px;margin-top:10px" onclick="importData()">导入数据包（换机恢复）</button>
+    <div class="hint" id="backupInfo"></div>
+  </div>
+</div>
+
 <!-- 通用效果面板 -->
 <div class="sheet" id="fxSheet">
   <div class="sh-head" id="fxTitle">特效<button class="close" onclick="closeSheets()"><svg class="s"><use href="#i-close"/></svg></button></div>
@@ -577,6 +590,80 @@ input[type=file]{display:none}
 
 <script>
 var base = '';
+var localVoices = [];
+var localBlobUrls = {};
+var DEFAULT_CHARS = [{
+  id:'whale_maid', name:'小八 · 蓝发女仆鲸鱼娘',
+  description:'蓝长发女仆鲸鱼娘，深蓝白女仆装，白色蕾丝头饰，鲸鱼尾鳍装饰，蓝色眼睛',
+  prompt:'blue long hair maid girl, whale-fin hair ornaments, navy and white maid dress, white lace headband, bright blue eyes, gentle expression, anime cel shading',
+  tags:['默认','女仆','蓝发'],
+  avatar:'ref_whale_maid.jpg', reference:'ref_whale_maid.jpg', builtin:true
+}];
+var LOCAL = {
+  has: !!(window.Bridge && typeof Bridge.dataGet === 'function'),
+  get: function(k, def){
+    try{
+      var t = LOCAL.has ? Bridge.dataGet(k) : (localStorage.getItem('xy_'+k) || '');
+      return t ? JSON.parse(t) : def;
+    }catch(e){ return def; }
+  },
+  set: function(k, v){
+    try{
+      var t = JSON.stringify(v);
+      if(LOCAL.has) return Bridge.dataPut(k, t);
+      localStorage.setItem('xy_'+k, t); return 'ok';
+    }catch(e){ return String(e); }
+  },
+  fileSave: function(name, source){
+    return new Promise(function(resolve, reject){
+      var b64 = '';
+      function commit(){
+        if(!LOCAL.has){
+          localBlobUrls[name] = (typeof source==='string' && source.indexOf('data:')===0)
+            ? source : URL.createObjectURL(source);
+          resolve('local:'+name); return;
+        }
+        var r = Bridge.fileBegin(name);
+        if(r!=='ok'){ reject(new Error(r)); return; }
+        var step = 160000;
+        for(var i=0;i<b64.length;i+=step){
+          var rr = Bridge.fileAppend(name, b64.substring(i, Math.min(b64.length, i+step)));
+          if(rr!=='ok'){ reject(new Error(rr)); return; }
+        }
+        var u = Bridge.fileEnd(name);
+        if(!u){ reject(new Error('写入手机本地文件失败')); return; }
+        resolve('local:'+name);
+      }
+      if(typeof source==='string' && source.indexOf('data:')===0){
+        b64 = source.split(',')[1] || ''; commit(); return;
+      }
+      var fr = new FileReader();
+      fr.onload = function(){ b64 = String(fr.result).split(',')[1] || ''; commit(); };
+      fr.onerror = function(){ reject(new Error('读取文件失败')) };
+      fr.readAsDataURL(source);
+    });
+  },
+  fileBlob: function(name){
+    return new Promise(function(resolve, reject){
+      if(!LOCAL.has){
+        fetch(localBlobUrls[name] || 'cover0.jpg').then(function(r){return r.blob()}).then(resolve).catch(reject);
+        return;
+      }
+      var size = parseInt(Bridge.fileSize(name) || '0', 10);
+      var parts = [], off = 0, step = 192000;
+      function next(){
+        if(off >= size){ resolve(new Blob(parts)); return; }
+        var b64 = Bridge.fileChunk(name, off, step);
+        if(!b64){ reject(new Error('读取手机本地文件失败')); return; }
+        var bin = atob(b64), arr = new Uint8Array(bin.length);
+        for(var i=0;i<bin.length;i++) arr[i] = bin.charCodeAt(i);
+        parts.push(arr); off += bin.length;
+        setTimeout(next, 0);
+      }
+      next();
+    });
+  }
+};
 var voices = [];
 var selectedVoice = 'xiaoba';
 var characters = [];
@@ -686,7 +773,7 @@ function toast(msg){
 function errText(e){
   var s=String(e&&e.message||e||'未知错误');
   if(s.indexOf('Failed to fetch')>=0||s.indexOf('NetworkError')>=0){
-    return '未连接电脑后端：请到「我的 → 后端与算力设置」填写电脑局域网 IP（电脑启动 start_all.bat 时会显示）';
+    return '未连接电脑后端：本地人物库与草稿可正常使用；AI 生成/克隆合成需到「我的 → 后端与算力设置」填写电脑局域网 IP';
   }
   return s;
 }
@@ -738,7 +825,7 @@ function clearStoryboard(){
   state.shots=[{visual:'',text:'',motion:'缓慢推镜'}];
   document.getElementById('character').value='';
   document.getElementById('style').value='';
-  renderAll(); renderCharPick();
+  renderAll(); renderCharPick(); saveUiState();
   toast('已清空，可重新填写角色、画风与分镜');
 }
 function startClip(){
@@ -841,8 +928,12 @@ function applyClipFlow(rec,frames,dur){
   renderAll(); showTools('main'); autoSave();
   toast('已导入并切成 '+n+' 段，可分割/删除，草稿自动保存');
 }
+function nowLabel(){
+  var d=new Date(), p=function(n){return (n<10?'0':'')+n};
+  return p(d.getMonth()+1)+'.'+p(d.getDate())+' '+p(d.getHours())+':'+p(d.getMinutes());
+}
 function startClipFlow(file){
-  busy(true,'正在导入视频...',file.name+' · 创建本地草稿');
+  busy(true,'正在导入视频...',file.name+' · 保存到手机本地');
   var url=URL.createObjectURL(file);
   var v=document.createElement('video'); v.preload='metadata'; v.muted=true; v.src=url;
   var durPromise=new Promise(function(res){
@@ -855,15 +946,17 @@ function startClipFlow(file){
   durPromise.then(function(dur){
     var count=Math.max(1,Math.min(12,Math.round(dur/3)));
     return captureFrames(url,dur,count).then(function(frames){
-      var fd=new FormData();
-      fd.append('file',file);
-      fd.append('name',(file.name||'未命名剪辑').replace(/\.[^.]+$/,''));
-      fd.append('duration',String(dur));
-      if(frames[0])fd.append('cover',frames[0]);
-      return fetch(base+'/drafts/upload',{method:'POST',body:fd})
-        .then(function(r){if(!r.ok)return r.text().then(function(t){throw new Error(t)});return r.json()})
-        .then(function(rec){
+      var did='d_'+Date.now().toString(36)+Math.random().toString(36).slice(2,7);
+      var ext=(file.name||'').split('.').pop().toLowerCase();
+      if(['mp4','mov','m4v','webm','mkv','avi'].indexOf(ext)<0)ext='mp4';
+      return LOCAL.fileSave('src_'+did+'.'+ext, file).then(function(srcRef){
+        return LOCAL.fileSave('cov_'+did+'.jpg', frames[0]||'cover0.jpg').then(function(covRef){
+          var rec={id:did, name:(file.name||'未命名剪辑').replace(/\.[^.]+$/,''), type:'editing',
+            updated:nowLabel(), duration:round3(dur), source:srcRef, cover:covRef, video:'',
+            edit:{clips:[],thumbs:frames,voice:selectedVoice,mute_original:false}};
+          draftList.unshift(rec); saveDrafts();
           applyClipFlow(rec,frames,dur);
+          if(!backendOnline){toast('已保存到手机本地；自动字幕需连接电脑后端');return}
           var fd2=new FormData(); fd2.append('file',file);
           fetch(base+'/asr',{method:'POST',body:fd2})
             .then(function(r){return r.json()}).then(function(d){
@@ -872,22 +965,25 @@ function startClipFlow(file){
               toast('已自动识别 '+segs.length+' 段字幕并写入片段');
             }).catch(function(){});
         });
+      });
     });
-  }).catch(function(e){toast('导入失败：'+String(e).slice(0,90))})
+  }).catch(function(e){toast('导入失败：'+errText(e).slice(0,110))})
     .finally(function(){busy(false)});
 }
+function saveDrafts(){ LOCAL.set('drafts', draftList); }
 function autoSave(){
   if(!editMode||!draftId||!editSource)return;
   clearTimeout(saveTimer);
   saveTimer=setTimeout(function(){
-    var payload={id:draftId,name:draftName,source:editSource,
-      edit:{clips:state.shots.map(function(s){return {start:s.start,end:s.end,text:s.text}}),
-            voice:selectedVoice,mute_original:muteOriginal}};
-    fetch(base+'/drafts/save',{method:'POST',headers:{'Content-Type':'application/json'},
-      body:JSON.stringify(payload)}).then(function(r){return r.json()}).then(function(d){
-        draftId=d.id; loadDrafts();
-      }).catch(function(){});
-  },700);
+    var rec=draftList.filter(function(x){return x.id===draftId})[0];
+    if(!rec)return;
+    rec.updated=nowLabel();
+    rec.duration=effectiveDuration();
+    rec.edit={clips:state.shots.map(function(s){return {start:s.start,end:s.end,text:s.text}}),
+      thumbs:state.shots.map(function(s){return s.thumb||''}),
+      voice:selectedVoice,mute_original:muteOriginal};
+    saveDrafts(); renderDrafts();
+  },500);
 }
 function splitClip(){
   if(!editMode){toast('请先导入视频');return}
@@ -959,14 +1055,18 @@ function setDraftFilter(f){
   });
   renderDrafts();
 }
+function localFileName(p){ return (p||'').indexOf('local:')===0 ? p.slice(6) : ''; }
 function assetUrl(p){
   if(!p)return 'cover0.jpg';
+  if(p.indexOf('local:')===0){
+    var n=p.slice(6);
+    return LOCAL.has ? Bridge.fileUri(n) : (localBlobUrls[n]||'cover0.jpg');
+  }
   return p.charAt(0)==='/' ? base+p : p;
 }
 function loadDrafts(){
-  fetch(base+'/drafts').then(function(r){return r.json()}).then(function(d){
-    draftList=d.drafts||[]; renderDrafts();
-  }).catch(function(){draftList=[];renderDrafts()});
+  draftList=LOCAL.get('drafts',[]);
+  renderDrafts();
 }
 function renderDrafts(){
   var grid=document.getElementById('draftGrid'); if(!grid)return;
@@ -1008,37 +1108,55 @@ function openDraft(d){
   } else toast('该草稿文件不可用');
 }
 function openDraftEdit(d){
-  busy(true,'正在打开草稿...',d.name);
-  fetch(base+'/drafts/'+d.id).then(function(r){return r.json()}).then(function(rec){
-    var ed=rec.edit||{}, clips=ed.clips||[];
-    editMode=true; draftId=rec.id; draftName=rec.name||'未命名剪辑';
-    editSource=rec.source; muteOriginal=!!ed.mute_original;
-    if(ed.voice)selectedVoice=ed.voice;
-    state.shots=clips.map(function(c,i){
-      return {start:c.start,end:c.end,text:c.text||'',visual:'原视频片段 '+(i+1),
-              motion:'缓慢推镜',thumb:(ed.thumbs&&ed.thumbs[i])||''};
-    });
-    shotCovers=state.shots.map(function(s){return s.thumb||''});
-    selClip=0;
-    showEditor('clip');
-    currentOutput=assetUrl(rec.source);
-    var v=document.getElementById('player'), cv=document.getElementById('cover');
-    cv.src=assetUrl(rec.cover); cv.style.display='block';
-    v.src=currentOutput; v.style.display='block';
-    v.onloadeddata=function(){cv.style.display='none'};
-    v.ontimeupdate=onEditTimeUpdate;
-    v.onended=function(){document.getElementById('playIcon').innerHTML='<use href="#i-play"/>'};
-    renderAll(); showTools('main');
-    toast('继续剪辑：'+rec.name);
-  }).catch(function(e){toast('打开草稿失败：'+e)}).finally(function(){busy(false)});
+  var rec=draftList.filter(function(x){return x.id===d.id})[0]||d;
+  var ed=rec.edit||{}, clips=ed.clips||[];
+  if(!rec.source){toast('该草稿的源视频已丢失');return}
+  editMode=true; draftId=rec.id; draftName=rec.name||'未命名剪辑';
+  editSource=rec.source; muteOriginal=!!ed.mute_original;
+  if(ed.voice)selectedVoice=ed.voice;
+  state.shots=clips.map(function(c,i){
+    return {start:c.start,end:c.end,text:c.text||'',visual:'原视频片段 '+(i+1),
+            motion:'缓慢推镜',thumb:(ed.thumbs&&ed.thumbs[i])||''};
+  });
+  shotCovers=state.shots.map(function(s){return s.thumb||''});
+  selClip=0;
+  showEditor('clip');
+  currentOutput=assetUrl(rec.source);
+  var v=document.getElementById('player'), cv=document.getElementById('cover');
+  cv.src=assetUrl(rec.cover); cv.style.display='block';
+  v.src=currentOutput; v.style.display='block';
+  v.onloadeddata=function(){cv.style.display='none'};
+  v.ontimeupdate=onEditTimeUpdate;
+  v.onended=function(){document.getElementById('playIcon').innerHTML='<use href="#i-play"/>'};
+  renderAll(); showTools('main');
+  toast('继续剪辑：'+rec.name);
 }
 function init(){
   try { base = (window.Bridge ? Bridge.getBackendUrl() : 'http://127.0.0.1:8000'); } catch(e){ base='http://127.0.0.1:8000'; }
   document.getElementById('backend').value = base;
+  var ui=LOCAL.get('ui_state',null);
+  if(ui){
+    if(ui.character!==undefined)state.character=ui.character;
+    if(ui.style!==undefined)state.style=ui.style;
+    if(ui.quality)state.quality=ui.quality;
+    if(ui.ratio)state.ratio=ui.ratio;
+    if(ui.selectedVoice)selectedVoice=ui.selectedVoice;
+    if(ui.selectedCharacterId)selectedCharacterId=ui.selectedCharacterId;
+    if(ui.selectedCharacterRef)selectedCharacterRef=ui.selectedCharacterRef;
+  }
   document.getElementById('character').value = state.character;
   document.getElementById('style').value = state.style;
-  renderAll(); showTools('main'); loadVoices(); loadCharacters(); checkHealth();
-  showHome('clip'); loadDrafts();
+  document.getElementById('qualityTxt').textContent = state.quality;
+  setRatio(state.ratio,true);
+  localVoices = LOCAL.get('voices',[]);
+  renderAll(); showTools('main');
+  loadCharacters(); loadDrafts(); loadVoices(); checkHealth();
+  showHome('clip'); showBackupInfo();
+}
+function saveUiState(){
+  LOCAL.set('ui_state',{character:state.character,style:state.style,quality:state.quality,
+    ratio:state.ratio,selectedVoice:selectedVoice,
+    selectedCharacterId:selectedCharacterId,selectedCharacterRef:selectedCharacterRef});
 }
 function renderAll(){ renderClips(); renderShotEditor(); renderSubEditor(); renderTimelineMeta(); }
 function renderClips(){
@@ -1220,10 +1338,11 @@ function cycleQuality(){
   toast('导出画质：'+state.quality);
 }
 function setQuality(q){state.quality=q;document.getElementById('qualityTxt').textContent=q;closeSheets();toast('已设为 '+q)}
-function setRatio(r){
+function setRatio(r,quiet){
   state.ratio=r; var el=document.getElementById('stageInner');
   el.className='stage-inner'+(r==='9:16'?' ratio-9-16':r==='1:1'?' ratio-1-1':'');
-  closeSheets(); toast('画面比例：'+r+(r!=='16:9'?'（生成仍按本机 16:9 输出）':''));
+  if(!quiet){closeSheets();toast('画面比例：'+r+(r!=='16:9'?'（生成仍按本机 16:9 输出）':''))}
+  saveUiState();
 }
 
 /* sheets */
@@ -1231,7 +1350,8 @@ function openSheet(id){
   closeSheets();
   document.getElementById(id).classList.add('on');
   document.getElementById('mask').classList.add('on');
-  if(id==='clipSheet'){state.character=document.getElementById('character').value;state.style=document.getElementById('style').value;renderCharPick()}
+  if(id==='clipSheet'){state.character=document.getElementById('character').value;state.style=document.getElementById('style').value;renderCharPick();saveUiState()}
+  if(id==='backupSheet'){showBackupInfo()}
   if(id==='voiceSheet'){renderVoiceGrid();loadVoices()}
   if(id==='characterSheet')loadCharacters();
 }
@@ -1277,7 +1397,7 @@ function renderVoiceGrid(){
     var b=document.createElement('button'); b.className='vtile'+(v.id===selectedVoice?' sel':'');
     b.innerHTML='<span>'+v.name.replace(/（.*?）/g,'').slice(0,7)+'</span>'+
       (v.type==='clone'?'<span class="vtag">克隆</span>':'<span class="vtag" style="color:#999">默认</span>');
-    b.onclick=function(){selectedVoice=v.id;renderVoiceGrid();renderTimelineMeta();autoSave()};
+    b.onclick=function(){selectedVoice=v.id;renderVoiceGrid();renderTimelineMeta();saveUiState();autoSave()};
     g.appendChild(b);
   });
   if(!list.length){
@@ -1292,23 +1412,45 @@ function renderVoiceGrid(){
   g.appendChild(add);
 }
 
-/* character library */
+/* character library (phone-local, independent of PC backend) */
 function openCharacterSheet(){ openSheet('characterSheet') }
 function loadCharacters(){
-  return apiFetch('/characters').then(function(r){return r.json()}).then(function(d){
-    characters=d.characters||[];
-    if(!selectedCharacterId && characters.length){
-      var def=characters.filter(function(c){return c.builtin})[0]||characters[0];
-      selectedCharacterId=def.id; selectedCharacterRef=def.reference||'';
-      if(!document.getElementById('character').value.trim()){
-        state.character=def.description||def.prompt||'';
-        document.getElementById('character').value=state.character;
-      }
+  characters=LOCAL.get('characters',null);
+  if(!characters || !characters.length){
+    characters=DEFAULT_CHARS.slice(); LOCAL.set('characters',characters);
+  }
+  if(!selectedCharacterId && characters.length){
+    var def=characters.filter(function(c){return c.id===selectedCharacterId})[0]||
+            characters.filter(function(c){return c.builtin})[0]||characters[0];
+    selectedCharacterId=def.id; selectedCharacterRef=def.reference||'';
+    if(!document.getElementById('character').value.trim()){
+      state.character=def.description||def.prompt||'';
+      document.getElementById('character').value=state.character;
     }
-    renderCharacterGrid(); renderCharPick();
-  }).catch(function(e){
-    characters=[]; renderCharacterGrid(); renderCharPick();
-    document.getElementById('charHint').textContent=errText(e);
+  }
+  document.getElementById('charHint').textContent='人物设定与参考图保存在手机应用内，无需连接电脑即可新增、编辑和选用；换机请用「我的 → 手机数据备份与换机迁移」导出。';
+  renderCharacterGrid(); renderCharPick();
+  return Promise.resolve();
+}
+function normalizeCharImage(file){
+  return new Promise(function(resolve,reject){
+    var fr=new FileReader();
+    fr.onload=function(){
+      var img=new Image();
+      img.onload=function(){
+        try{
+          var c=document.createElement('canvas'); c.width=672; c.height=384;
+          var ctx=c.getContext('2d'), s=Math.max(672/img.width,384/img.height);
+          var w=img.width*s, h=img.height*s;
+          ctx.drawImage(img,(672-w)/2,(384-h)/2,w,h);
+          resolve(c.toDataURL('image/jpeg',0.85));
+        }catch(e){reject(new Error('图片处理失败'))}
+      };
+      img.onerror=function(){reject(new Error('无法读取该图片'))};
+      img.src=fr.result;
+    };
+    fr.onerror=function(){reject(new Error('读取图片失败'))};
+    fr.readAsDataURL(file);
   });
 }
 function renderCharPick(){
@@ -1346,7 +1488,7 @@ function chooseCharacter(c){
   selectedCharacterId=c.id; selectedCharacterRef=c.reference||'';
   state.character=c.description||c.prompt||'';
   document.getElementById('character').value=state.character;
-  renderCharPick(); renderCharacterGrid(); closeSheets();
+  renderCharPick(); renderCharacterGrid(); saveUiState(); closeSheets();
   toast('已选用人物：'+c.name+(c.reference?'（含参考图）':'（仅文字设定）'));
 }
 function toggleCharForm(cid){
@@ -1369,39 +1511,77 @@ function toggleCharForm(cid){
 function saveCharacter(){
   var name=document.getElementById('charName').value.trim();
   var desc=document.getElementById('charDesc').value.trim();
+  var prompt=document.getElementById('charPrompt').value.trim();
+  var tags=document.getElementById('charTags').value.split(/[,，]/).map(function(t){return t.trim()}).filter(Boolean);
   if(!name){toast('请填写人物名称');return}
-  var fd=new FormData();
-  fd.append('name',name);
-  fd.append('description',desc);
-  fd.append('prompt',document.getElementById('charPrompt').value.trim());
-  fd.append('tags',document.getElementById('charTags').value.trim());
-  if(charFormRef)fd.append('ref',charFormRef);
-  var url=(editingCharacterId?'/characters/'+editingCharacterId:'/characters');
-  busy(true,'正在保存人物形象...',name+(charFormRef?' · 含参考图':' · 仅文字设定'));
-  apiFetch(url,{method:editingCharacterId?'PUT':'POST',body:fd})
-    .then(function(r){return r.json()})
-    .then(function(c){
-      document.getElementById('charForm').classList.add('hidden');
-      editingCharacterId=''; charFormRef='';
-      selectedCharacterId=c.id; selectedCharacterRef=c.reference||'';
-      loadCharacters(); toast('已保存人物形象：'+c.name);
-    }).catch(function(e){toast('保存失败：'+e.message)})
+  busy(true,'正在保存到手机本地...',name+(charFormRef?' · 含参考图':' · 仅文字设定'));
+  var old=editingCharacterId?characters.filter(function(x){return x.id===editingCharacterId})[0]:null;
+  var cid=editingCharacterId||('ch_'+Date.now().toString(36)+Math.random().toString(36).slice(2,6));
+  var promise=charFormRef ? normalizeCharImage(charFormRef).then(function(dataUrl){
+    return LOCAL.fileSave('ref_'+cid+'_'+Date.now().toString(36)+'.jpg', dataUrl);
+  }) : Promise.resolve(old?(old.reference||''):'');
+  promise.then(function(ref){
+    var rec={id:cid, name:name, description:desc, prompt:prompt, tags:tags,
+      avatar:ref, reference:ref, builtin:false, updated:nowLabel()};
+    if(old){
+      characters=characters.map(function(x){return x.id===cid?rec:x});
+      if(old.reference && old.reference!==ref){var on=localFileName(old.reference);if(on&&LOCAL.has)Bridge.fileDelete(on)}
+    } else characters.unshift(rec);
+    LOCAL.set('characters',characters);
+    document.getElementById('charForm').classList.add('hidden');
+    editingCharacterId=''; charFormRef='';
+    selectedCharacterId=rec.id; selectedCharacterRef=rec.reference||'';
+    if(!desc && !prompt)toast('已保存「'+name+'」，建议补填外观描述');
+    else toast('已保存到手机本地：'+name);
+    loadCharacters();
+  }).catch(function(e){toast('保存失败：'+errText(e).slice(0,120))})
     .finally(function(){busy(false)});
 }
 function deleteCharacter(cid){
   if(!confirm('确定删除这个人物形象？'))return;
-  apiFetch('/characters/'+cid,{method:'DELETE'}).then(function(r){return r.json()})
-    .then(function(){if(selectedCharacterId===cid){selectedCharacterId='';selectedCharacterRef=''}loadCharacters();toast('已删除')})
-    .catch(function(e){toast('删除失败：'+e.message)});
+  var c=characters.filter(function(x){return x.id===cid})[0];
+  characters=characters.filter(function(x){return x.id!==cid});
+  LOCAL.set('characters',characters);
+  if(c){var fn=localFileName(c.reference);if(fn&&LOCAL.has)Bridge.fileDelete(fn)}
+  if(selectedCharacterId===cid){selectedCharacterId='';selectedCharacterRef=''}
+  loadCharacters(); toast('已删除');
 }
 function loadVoices(){
-  return apiFetch('/voices').then(function(r){return r.json()}).then(function(d){
-    voices=d.voices||[]; renderVoiceGrid(); renderTimelineMeta();
-    return checkHealth();
-  }).catch(function(e){
-    voices=[]; renderVoiceGrid(); renderTimelineMeta();
-    checkHealth();
-  });
+  localVoices=LOCAL.get('voices',[]);
+  var merged={};
+  (localVoices||[]).forEach(function(v){merged[v.id]=v});
+  if(backendOnline){
+    return fetch(base+'/voices').then(function(r){return r.json()}).then(function(d){
+      (d.voices||[]).forEach(function(v){
+        var prev=merged[v.id]||{};
+        merged[v.id]=Object.assign({},v,{sample:prev.sample||'',local:!!prev.sample,registered:true});
+      });
+      voices=Object.keys(merged).map(function(k){return merged[k]});
+      renderVoiceGrid(); renderTimelineMeta();
+    }).catch(function(){voices=Object.keys(merged).map(function(k){return merged[k]});renderVoiceGrid();renderTimelineMeta()});
+  }
+  voices=Object.keys(merged).map(function(k){return merged[k]});
+  renderVoiceGrid(); renderTimelineMeta();
+  return Promise.resolve();
+}
+function syncVoices(){
+  if(!backendOnline){toast('请先连接电脑后端再同步音色');return}
+  var pending=(localVoices||[]).filter(function(v){return !v.registered && v.sample});
+  if(!pending.length){toast('本地音色已全部同步到电脑算力');return}
+  var i=0;
+  function finish(msg){busy(false);loadVoices();toast(msg)}
+  function next(){
+    if(i>=pending.length){finish('已同步 '+pending.length+' 个本地音色到电脑算力');return}
+    var v=pending[i++];
+    LOCAL.fileBlob(localFileName(v.sample)).then(function(blob){
+      var fd=new FormData(); fd.append('speaker_id',v.id);
+      fd.append('sample',new File([blob],v.id+'.wav',{type:'audio/wav'}));
+      return apiFetch('/tts/clone',{method:'POST',body:fd});
+    }).then(function(){v.registered=true;LOCAL.set('voices',localVoices);next()})
+      .catch(function(e){finish('同步 '+v.id+' 失败：'+e.message.slice(0,80))});
+  }
+  busy(true,'正在同步本地音色到电脑算力...',pending.length+' 个音色');
+  next();
 }
 function checkHealth(){
   return fetch(base+'/health').then(function(r){if(!r.ok)throw new Error('HTTP '+r.status);return r.json()}).then(function(d){
@@ -1418,12 +1598,11 @@ function checkHealth(){
     return d;
   }).catch(function(){
     backendOnline=false;
-    var tip='未连接，请确认电脑已启动 start_all.bat 并在「后端与算力设置」填电脑局域网 IP';
+    var tip='未连接电脑后端；人物库/参考图/草稿/成片均保存在手机本地可正常使用，AI 生成与克隆合成需连接电脑';
     document.getElementById('healthTxt').textContent=tip;
     document.getElementById('mineHealth').textContent=tip;
     document.getElementById('searchTxt').textContent='未连接 · 设置';
-    renderVoiceGrid();
-    if(!window._setupHinted){window._setupHinted=true;toast('未连接后端：手机请点「我的 → 后端与算力设置」填电脑局域网 IP')}
+    renderVoiceGrid(); loadVoices();
   });
 }
 function saveBackend(){
@@ -1476,12 +1655,22 @@ function onFileChosen(input){
     if(!sid)sid='voice_'+Math.floor(1000+Math.random()*9000);
     if(!/^[a-zA-Z0-9_]+$/.test(sid)){toast('音色名只能用字母/数字/下划线，如 my_voice');input.value='';return}
     document.getElementById('speakerId').value=sid;
-    var fd=new FormData(); fd.append('sample',f); fd.append('speaker_id',sid);
-    busy(true,'正在注册克隆音色 '+sid+'...',f.name+' · 本机 CosyVoice2');
-    apiFetch('/tts/clone',{method:'POST',body:fd}).then(function(r){return r.json()})
-      .then(function(){selectedVoice=sid;loadVoices();toast('克隆音色已添加：'+sid)})
-      .catch(function(e){toast('注册失败：'+e.message)})
-      .finally(function(){busy(false);input.value='';voiceAddMode=false});
+    busy(true,'正在保存音色样本到手机...',sid+' · '+f.name);
+    var ext=(f.name||'').split('.').pop().toLowerCase();
+    if(['wav','mp3','m4a','ogg','webm','aac'].indexOf(ext)<0)ext='wav';
+    LOCAL.fileSave('voice_'+sid+'_'+Date.now().toString(36)+'.'+ext, f).then(function(sampleRef){
+      var rec={id:sid,name:sid,type:'clone',sample:sampleRef,local:true,registered:false};
+      localVoices=LOCAL.get('voices',[]).filter(function(x){return x.id!==sid});
+      localVoices.push(rec); LOCAL.set('voices',localVoices);
+      selectedVoice=sid; saveUiState();
+      if(!backendOnline){busy(false);loadVoices();toast('音色样本已保存到手机；连接电脑后点「同步本地音色到电脑算力」');return}
+      var fd=new FormData(); fd.append('sample',f); fd.append('speaker_id',sid);
+      return apiFetch('/tts/clone',{method:'POST',body:fd}).then(function(){rec.registered=true;LOCAL.set('voices',localVoices)})
+        .then(function(){loadVoices();toast('克隆音色已保存并注册：'+sid)})
+        .catch(function(e){toast('样本已存手机，电脑注册失败：'+e.message.slice(0,90));loadVoices()})
+        .finally(function(){busy(false)});
+    }).catch(function(e){busy(false);toast('保存音色失败：'+errText(e).slice(0,110))})
+      .finally(function(){input.value='';voiceAddMode=false});
     return;
   } else if(fileMode==='asr_video_clip'){
     startClipFlow(f); input.value=''; return;
@@ -1551,23 +1740,99 @@ function openFx(title,cur){
 function doneAction(){
   if(editMode){
     if(!editSource){toast('请先导入视频');return}
+    if(!backendOnline){localExportDone();return}
     busy(true,'正在导出剪辑成片...',state.shots.length+' 个片段 · 字幕与配音');
-    var payload={id:draftId,name:draftName,source:editSource,
+    var payload={id:draftId,name:draftName,
       edit:{clips:state.shots.map(function(s){return {start:s.start,end:s.end,text:s.text}}),
             voice:selectedVoice,mute_original:muteOriginal},
       voice:selectedVoice,mute_original:muteOriginal};
-    fetch(base+'/drafts/export',{method:'POST',headers:{'Content-Type':'application/json'},
-      body:JSON.stringify(payload)})
-      .then(function(r){if(!r.ok)return r.text().then(function(t){throw new Error(t)});return r.json()})
-      .then(function(d){
-        busy(false); currentOutput=assetUrl(d.video); loadDrafts();
-        toast('成片已导出，正在下载'); download();
-      })
-      .catch(function(e){busy(false);toast('导出失败：'+String(e).slice(0,110))});
+    LOCAL.fileBlob(localFileName(editSource)).then(function(blob){
+      var fd=new FormData();
+      fd.append('file',new File([blob],'source.mp4',{type:'video/mp4'}));
+      fd.append('payload',JSON.stringify(payload));
+      return apiFetch('/drafts/export_file',{method:'POST',body:fd}).then(function(r){return r.json()});
+    }).then(function(d){
+      return fetch(base+d.video).then(function(r){return r.blob()}).then(function(vblob){
+        return LOCAL.fileSave('fin_'+draftId+'.mp4', vblob).then(function(vref){
+          return fetch(base+(d.cover||'')).then(function(r){return r.blob()}).catch(function(){return null})
+            .then(function(cblob){return cblob?LOCAL.fileSave('fin_cov_'+draftId+'.jpg',cblob):''})
+            .then(function(cref){return {vref:vref,cref:cref,remote:d.video,coverRemote:d.cover}});
+        });
+      });
+    }).then(function(o){
+      var rec=draftList.filter(function(x){return x.id===draftId})[0];
+      if(rec){rec.type='finished';rec.video=o.vref;if(o.cref)rec.cover=o.cref;rec.updated=nowLabel();saveDrafts()}
+      currentOutput=assetUrl(o.vref);
+      if(o.remote)fetch(base+'/drafts/cleanup/'+encodeURIComponent(o.remote.split('/').pop()),{method:'POST'}).catch(function(){});
+      if(o.coverRemote)fetch(base+'/drafts/cleanup/'+encodeURIComponent(o.coverRemote.split('/').pop()),{method:'POST'}).catch(function(){});
+      busy(false); renderDrafts(); toast('成片已保存到手机本地，正在导出到相册'); download();
+    }).catch(function(e){busy(false);toast('导出失败：'+errText(e).slice(0,120))});
     return;
   }
   if(currentOutput){download()}
   else{openSheet('clipSheet');toast('先点「一键生成视频」，生成完成后再点「做好了」导出')}
+}
+function localExportDone(){
+  busy(true,'正在手机本地合成视频...','按要求拼接片段并烧录字幕（离线不含配音）');
+  localExport().then(function(blob){
+    var fn='fin_'+draftId+'.mp4';
+    return LOCAL.fileSave(fn, blob).then(function(vref){
+      var rec=draftList.filter(function(x){return x.id===draftId})[0];
+      if(rec){rec.type='finished';rec.video=vref;rec.updated=nowLabel();saveDrafts()}
+      currentOutput=assetUrl(vref);
+      busy(false); renderDrafts(); toast('离线成片已保存到手机本地'); download();
+    });
+  }).catch(function(e){busy(false);toast('离线导出失败：'+e.message+'（连接电脑后端可用 FFmpeg 导出含配音成片）')});
+}
+function localExport(){
+  return new Promise(function(resolve,reject){
+    if(typeof MediaRecorder==='undefined' || !HTMLCanvasElement.prototype.captureStream){
+      reject(new Error('当前浏览器不支持离线录制'));return;
+    }
+    var cv=document.createElement('canvas');
+    if(state.ratio==='9:16'){cv.width=384;cv.height=672}
+    else if(state.ratio==='1:1'){cv.width=480;cv.height=480}
+    else{cv.width=672;cv.height=384}
+    var ctx=cv.getContext('2d'), stream=cv.captureStream(24);
+    var mime=['video/webm;codecs=vp9','video/webm;codecs=vp8','video/webm']
+      .filter(function(m){return MediaRecorder.isTypeSupported(m)})[0]||'';
+    var rec;
+    try{rec=new MediaRecorder(stream, mime?{mimeType:mime}:undefined)}
+    catch(e){reject(e);return}
+    var parts=[];
+    rec.ondataavailable=function(e){if(e.data&&e.data.size)parts.push(e.data)};
+    rec.onerror=function(){reject(new Error('录制失败'))};
+    rec.onstop=function(){resolve(new Blob(parts,{type:mime||'video/webm'}))};
+    var v=document.createElement('video'); v.src=assetUrl(editSource); v.muted=true; v.playsInline=true;
+    var clips=state.shots.slice(), idx=0, started=false;
+    function drawSub(txt){
+      if(!txt||!txt.trim()||txt.charAt(0)==='（')return;
+      ctx.font='bold '+Math.round(cv.height*0.065)+'px "Microsoft YaHei",sans-serif';
+      ctx.textAlign='center'; ctx.lineWidth=4; ctx.strokeStyle='#000'; ctx.fillStyle='#fff';
+      var x=cv.width/2,y=cv.height*0.88;
+      ctx.strokeText(txt,x,y,cv.width*0.9); ctx.fillText(txt,x,y,cv.width*0.9);
+    }
+    function runClip(){
+      if(idx>=clips.length){rec.stop();return}
+      var c=clips[idx];
+      v.currentTime=c.start||0;
+      v.onseeked=function(){
+        if(!started){rec.start();started=true}
+        function frame(){
+          if(v.currentTime>=(c.end||v.duration)-0.02){
+            idx++; v.pause();
+            if(idx>=clips.length){rec.stop();return}
+            runClip(); return;
+          }
+          ctx.drawImage(v,0,0,cv.width,cv.height); drawSub(c.text||'');
+          requestAnimationFrame(frame);
+        }
+        v.play().then(frame).catch(function(){reject(new Error('无法播放源视频'))});
+      };
+    }
+    v.onloadedmetadata=function(){runClip()};
+    v.onerror=function(){reject(new Error('无法读取源视频'))};
+  });
 }
 function toAiGenerate(){
   state.shots=state.shots.map(function(s){
@@ -1582,10 +1847,21 @@ function toAiGenerate(){
 }
 function download(){
   if(!currentOutput){toast('还没有成片');return}
-  try{Bridge.downloadVideo(currentOutput,'manju_'+Date.now()+'.mp4');toast('已开始下载到手机相册/ movies 目录')}
+  var fn=localFileName(currentOutput);
+  if(fn){
+    var out='xingyao_'+Date.now()+'.mp4';
+    if(LOCAL.has){
+      var path=Bridge.saveLocalVideo(fn,out);
+      if(path){toast('已导出到手机相册/Movies：'+out);return}
+      toast('保存到相册失败，可在「手机数据备份」导出 ZIP');return;
+    }
+    window.open(localBlobUrls[fn]||currentOutput,'_blank');return;
+  }
+  try{Bridge.downloadVideo(currentOutput,'xingyao_'+Date.now()+'.mp4');toast('已开始下载到手机相册/ movies 目录')}
   catch(e){window.open(currentOutput,'_blank')}
 }
 function startGenerate(){
+  if(!backendOnline){toast('AI 生成需要连接电脑后端：请到「我的 → 后端与算力设置」填写电脑局域网 IP');return}
   if(localVideoUrl){
     localVideoUrl=null; localVideoDuration=0; shotCovers=[]; currentOutput=null;
     var pv=document.getElementById('player'); pv.pause(); pv.removeAttribute('src'); pv.style.display='none';
@@ -1593,18 +1869,30 @@ function startGenerate(){
   }
   state.character=document.getElementById('character').value.trim();
   state.style=document.getElementById('style').value.trim();
+  saveUiState();
   var mask=document.getElementById('genMask'); mask.style.display='flex';
   document.getElementById('genBar').style.width='0%';
   document.getElementById('genText').textContent='提交分镜任务...';
   document.getElementById('genStep').textContent='共 '+state.shots.length+' 镜 · 约 '+Math.ceil(state.shots.length*3.5)+' 分钟';
   var payload={shots:state.shots.map(function(s){return {visual:s.visual,text:s.text,motion:s.motion}}),
     character:state.character,style:state.style,clone_id:selectedVoice||null,
-    character_id:selectedCharacterId||null,character_ref:selectedCharacterRef||'',
-    shot_duration:state.shotDuration};
+    character_id:null,character_ref:'',shot_duration:state.shotDuration};
   closeSheets();
-  apiFetch('/jobs',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)})
-    .then(function(r){return r.json()}).then(function(j){poll(j.id)})
-    .catch(function(e){mask.style.display='none';toast('提交失败：'+e.message)});
+  var refPromise=Promise.resolve();
+  if(selectedCharacterRef){
+    refPromise=(localFileName(selectedCharacterRef)
+      ? LOCAL.fileBlob(localFileName(selectedCharacterRef))
+      : fetch(selectedCharacterRef).then(function(r){return r.blob()}))
+      .then(function(blob){
+        var fd=new FormData(); fd.append('ref',new File([blob],'ref.jpg',{type:'image/jpeg'}));
+        return apiFetch('/characters/upload_ref',{method:'POST',body:fd});
+      }).then(function(d){payload.character_ref=d.reference||''})
+      .catch(function(){payload.character_ref=''});
+  }
+  refPromise.then(function(){
+    return apiFetch('/jobs',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)});
+  }).then(function(r){return r.json()}).then(function(j){poll(j.id)})
+    .catch(function(e){mask.style.display='none';toast('提交失败：'+errText(e).slice(0,120))});
 }
 function poll(id){
   fetch(base+'/jobs/'+id).then(function(r){return r.json()}).then(function(j){
@@ -1612,15 +1900,24 @@ function poll(id){
     document.getElementById('genText').textContent=(j.progress||0)+'% · 正在生成';
     document.getElementById('genStep').textContent=j.step||'逐镜渲染中';
     if(j.status==='done'){
-      currentOutput=base+j.output;
+      var remoteUrl=base+j.output;
       var v=document.getElementById('player'), cv=document.getElementById('cover');
       cv.src='cover0.jpg'; cv.style.display='block';
-      v.src=currentOutput+'?t='+Date.now(); v.style.display='block';
+      v.src=remoteUrl+'?t='+Date.now(); v.style.display='block';
       v.onloadeddata=function(){cv.style.display='none'};
       v.ontimeupdate=updatePlayhead;
       v.onended=function(){document.getElementById('playIcon').innerHTML='<use href="#i-play"/>'};
       document.getElementById('genMask').style.display='none';
-      toast('成片已生成！点右上角「做好了」导出');
+      fetch(remoteUrl).then(function(r){return r.blob()}).then(function(blob){
+        var aid='ai_'+Date.now().toString(36);
+        return LOCAL.fileSave(aid+'.mp4', blob).then(function(vref){
+          var rec={id:aid,name:'AI 成片 '+nowLabel(),type:'finished',updated:nowLabel(),
+            duration:state.shots.length*state.shotDuration,source:'',cover:'',video:vref,edit:{clips:[],voice:''}};
+          draftList.unshift(rec); saveDrafts(); renderDrafts();
+          currentOutput=assetUrl(vref);
+          toast('成片已保存到手机本地草稿，点「做好了」导出到相册');
+        });
+      }).catch(function(){currentOutput=remoteUrl;toast('成片已生成！点右上角「做好了」导出')});
     } else if(j.status==='error'){
       document.getElementById('genMask').style.display='none';
       toast('生成失败：'+(j.error||'未知错误').slice(0,100));
@@ -1628,6 +1925,43 @@ function poll(id){
   }).catch(function(e){
     document.getElementById('genMask').style.display='none';toast('轮询失败：'+e);
   });
+}
+/* phone-local backup & device migration */
+function exportData(){
+  if(!LOCAL.has){toast('请在手机应用内使用数据备份');return}
+  closeSheets();
+  busy(true,'正在打包手机本地数据...','人物 / 参考图 / 草稿 / 成片 / 音色');
+  Bridge.exportBackup();
+}
+function importData(){
+  if(!LOCAL.has){toast('请在手机应用内使用数据恢复');return}
+  closeSheets();
+  if(!confirm('导入会覆盖同名的人物、草稿与音色数据，确定继续？'))return;
+  busy(true,'正在等待选择备份包...','xingyao_backup_*.zip');
+  Bridge.importBackup();
+}
+function onBackupExported(name){
+  busy(false); showBackupInfo();
+  toast('已导出 '+name+'（可分享或传到新手机）');
+}
+function onBackupImported(n){
+  busy(false);
+  selectedCharacterId=''; selectedCharacterRef='';
+  localVoices=LOCAL.get('voices',[]);
+  loadCharacters(); loadDrafts(); loadVoices(); renderAll(); showBackupInfo();
+  toast('已恢复 '+n+' 项手机本地数据');
+}
+function onBackupError(msg){
+  busy(false); toast('备份失败：'+String(msg||'未知错误').slice(0,120));
+}
+function showBackupInfo(){
+  var el=document.getElementById('backupInfo'); if(!el)return;
+  if(!LOCAL.has){el.textContent='当前为浏览器预览模式，备份功能仅在手机应用内可用。';return}
+  try{
+    var info=JSON.parse(Bridge.storageInfo()||'{}');
+    var mb=(info.bytes/1048576).toFixed(2);
+    el.textContent='当前手机本地占用：'+mb+' MB；人物 '+characters.length+' 个，草稿/成片 '+draftList.length+' 个，本地音色 '+localVoices.length+' 个。\n存储位置：'+info.dir;
+  }catch(e){el.textContent='读取本地存储信息失败';}
 }
 init();
 </script>
