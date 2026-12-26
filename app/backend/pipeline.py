@@ -6,6 +6,7 @@ from pathlib import Path
 from comfy_client import ComfyClient
 from config import LOCAL_PROFILE, REMOTE_PROFILE, TEMP, OUTPUTS
 from media import concat_shots, tts, transcribe
+import characters_store
 
 JOBS = {}
 _lock = threading.Lock()
@@ -43,13 +44,20 @@ def _run_job(job_id, payload):
     clone_api = payload.get('clone_api')
     clone_id = payload.get('clone_id')
     shot_duration = float(payload.get('shot_duration', 3.2))
+    char_rec = characters_store.get(payload['character_id']) if payload.get('character_id') else None
+    if char_rec:
+        character = character or char_rec.get('description') or char_rec.get('prompt', '')
+    ref_path = characters_store.resolve_reference(
+        payload.get('character_ref') or (char_rec.get('reference') if char_rec else '')
+    )
 
     try:
         _update(job_id, 'running', 5, 'connecting to ComfyUI')
         if not client.health():
             raise RuntimeError(f'ComfyUI not reachable at {COMFY_URL["value"]}')
 
-        wf_t2i = client.load_workflow(prof['workflow_t2i'])
+        ref_name = client.upload_image(ref_path) if ref_path else None
+        wf_t2i = client.load_workflow('sd15_anime_ref_6gb.json' if ref_name else prof['workflow_t2i'])
         wf_i2v = client.load_workflow(prof['workflow_i2v'])
         clip_paths, voice_paths, voice_offsets = [], [], []
         voice_tasks = []
@@ -60,14 +68,25 @@ def _run_job(job_id, payload):
             desc = shot.get('visual') or shot.get('text', '')
             line = shot.get('text', '')
             prompt = f'{style}, {character}, {desc}, cinematic anime film still, no text'
+            if ref_name:
+                prompt += ', same character as reference, consistent face and outfit'
 
             _update(job_id, 'running', base, f'shot {i+1}/{total}: keyframe')
-            h = client.run(wf_t2i, {
-                '1:text': prompt,
-                '2:width': prof['width'],
-                '2:height': prof['height'],
-                '3:steps': prof['steps'],
-            })
+            if ref_name:
+                h = client.run(wf_t2i, {
+                    '1:image': ref_name,
+                    '2:width': prof['width'],
+                    '2:height': prof['height'],
+                    '3:text': prompt,
+                    '7:steps': prof['steps'],
+                })
+            else:
+                h = client.run(wf_t2i, {
+                    '1:text': prompt,
+                    '2:width': prof['width'],
+                    '2:height': prof['height'],
+                    '3:steps': prof['steps'],
+                })
             files = client.outputs_of(h)
             if not files:
                 raise RuntimeError(f'no keyframe output for shot {i+1}')

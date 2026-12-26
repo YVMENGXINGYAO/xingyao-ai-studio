@@ -3,13 +3,14 @@ from pathlib import Path
 from datetime import datetime
 import uuid
 import uvicorn
-from fastapi import FastAPI, UploadFile, File, Form, HTTPException
+from fastapi import FastAPI, UploadFile, File, Form, HTTPException, Request
 from fastapi.responses import FileResponse
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 import pipeline
 import local_ai
 import drafts_store
+import characters_store
 from comfy_client import ComfyClient
 from config import OUTPUTS, TEMP
 
@@ -30,6 +31,8 @@ class JobRequest(BaseModel):
     voice: str = 'zh-CN-XiaoxiaoNeural'
     clone_api: str | None = None
     clone_id: str | None = None
+    character_id: str | None = None
+    character_ref: str = ''
     shot_duration: float = 3.2
 
 
@@ -151,6 +154,79 @@ def get_output(filename: str):
     if not p.exists() or p.parent != OUTPUTS:
         raise HTTPException(404, 'not found')
     return FileResponse(p, media_type='video/mp4', filename=filename)
+
+
+@app.get('/characters')
+def list_characters():
+    return {'characters': characters_store.list_all()}
+
+
+@app.get('/characters/files/{filename}')
+def character_file(filename: str):
+    p = characters_store.FILES / filename
+    if not p.is_file() or p.parent != characters_store.FILES:
+        raise HTTPException(404, 'not found')
+    return FileResponse(p, media_type='image/jpeg')
+
+
+@app.post('/characters')
+async def create_character(name: str = Form(...), description: str = Form(''),
+                           prompt: str = Form(''), tags: str = Form(''),
+                           ref: UploadFile | None = File(None)):
+    if not name.strip():
+        raise HTTPException(400, 'name required')
+    reference = ''
+    if ref is not None:
+        data = await ref.read()
+        if data:
+            reference = characters_store.save_reference(data, 'new')
+    return characters_store.create(name, description, prompt,
+                                   tags=[t for t in tags.split(',') if t.strip()],
+                                   reference=reference)
+
+
+@app.put('/characters/{cid}')
+async def update_character(request: Request, cid: str, name: str | None = Form(None),
+                           description: str | None = Form(None),
+                           prompt: str | None = Form(None),
+                           tags: str | None = Form(None),
+                           ref: UploadFile | None = File(None)):
+    fields = {}
+    if 'application/json' in (request.headers.get('content-type') or ''):
+        try:
+            body = await request.json()
+        except Exception:
+            body = {}
+        for k in ('name', 'description', 'prompt', 'tags', 'avatar', 'reference'):
+            if k in body:
+                fields[k] = body[k]
+        if isinstance(fields.get('tags'), str):
+            fields['tags'] = [t.strip() for t in fields['tags'].split(',') if t.strip()]
+    else:
+        for k, v in (('name', name), ('description', description), ('prompt', prompt)):
+            if v is not None:
+                fields[k] = v.strip()
+        if tags is not None:
+            fields['tags'] = [t.strip() for t in tags.split(',') if t.strip()]
+    if ref is not None:
+        data = await ref.read()
+        if data:
+            url = characters_store.save_reference(data, cid)
+            if url:
+                fields['avatar'] = url
+                fields['reference'] = url
+    rec = characters_store.update(cid, **fields)
+    if not rec:
+        raise HTTPException(404, 'not found')
+    return rec
+
+
+@app.delete('/characters/{cid}')
+def remove_character(cid: str):
+    ok = characters_store.delete(cid)
+    if not ok:
+        raise HTTPException(400, 'built-in character cannot be deleted')
+    return {'ok': True}
 
 
 @app.get('/voices')

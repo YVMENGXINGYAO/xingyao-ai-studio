@@ -220,6 +220,27 @@ textarea{resize:vertical;min-height:56px}
 .shot-card textarea,.shot-card input{margin-bottom:6px;background:#202020}
 .shot-card textarea:last-child,.shot-card input:last-child{margin-bottom:0}
 
+/* character library */
+.char-grid{display:grid;grid-template-columns:repeat(2,1fr);gap:10px}
+.char-card{background:#282828;border:1px solid #363636;border-radius:10px;overflow:hidden;position:relative}
+.char-card.sel{border-color:#ff4b6b;box-shadow:0 0 0 1px #ff4b6b}
+.char-card .pic{width:100%;aspect-ratio:16/10;background:#202020;position:relative}
+.char-card .pic img{width:100%;height:100%;object-fit:cover;display:block}
+.char-card .pic .badge{position:absolute;left:6px;top:6px;font-size:9px;padding:2px 5px;
+  border-radius:4px;background:rgba(255,75,107,.9);color:#fff}
+.char-card .pic .badge.ref{background:rgba(80,140,255,.9)}
+.char-card .meta{padding:8px 9px}
+.char-card .nm{font-size:12px;font-weight:600;color:#f0f0f0;white-space:nowrap;
+  overflow:hidden;text-overflow:ellipsis}
+.char-card .ds{font-size:10px;color:#999;margin-top:3px;display:-webkit-box;
+  -webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;min-height:26px}
+.char-card .ops{display:flex;gap:10px;margin-top:7px}
+.char-card .ops button{font-size:10px;color:#ff8098;padding:0}
+.char-card .ops button.del{color:#999}
+.char-form{background:#262626;border:1px solid #343434;border-radius:10px;padding:10px;margin-bottom:12px}
+.char-form .row{display:flex;gap:8px;align-items:center}
+.char-form .btn-ghost{height:32px}
+
 /* voice panel */
 .voice-input{background:#2b2b2b;border-radius:10px;padding:10px 12px;position:relative}
 .voice-input textarea{border:0;background:transparent;padding:0;min-height:54px}
@@ -308,12 +329,13 @@ input[type=file]{display:none}
   <div class="home-page hidden" id="mine">
     <div class="mine-head">
       <div class="mine-avatar">漫</div>
-      <div><b>星瑤AI工坊</b><span>本机算力版 · v1.7</span></div>
+      <div><b>星瑤AI工坊</b><span>本机算力版 · v1.8</span></div>
     </div>
     <div class="mine-list">
+      <div class="mine-row" onclick="openCharacterSheet()"><div><span class="ic"><svg><use href="#i-user"/></svg></span>人物形象库</div><svg><use href="#i-right"/></svg></div>
       <div class="mine-row" onclick="openVoiceSheet()"><div><span class="ic"><svg><use href="#i-mic"/></svg></span>我的克隆音色</div><svg><use href="#i-right"/></svg></div>
       <div class="mine-row" onclick="openSheet('settingSheet')"><div><span class="ic"><svg><use href="#i-settings"/></svg></span>后端与算力设置</div><svg><use href="#i-right"/></svg></div>
-      <div class="mine-row" onclick="openSheet('clipSheet')"><div><span class="ic"><svg><use href="#i-ai"/></svg></span>角色与分镜模板</div><svg><use href="#i-right"/></svg></div>
+      <div class="mine-row" onclick="openSheet('clipSheet')"><div><span class="ic"><svg><use href="#i-ai"/></svg></span>分镜与台词模板</div><svg><use href="#i-right"/></svg></div>
     </div>
     <div class="mine-list">
       <div class="mine-row" onclick="showEditor('ai')"><div><span class="ic"><svg><use href="#i-scissor"/></svg></span>进入剪辑器</div><svg><use href="#i-right"/></svg></div>
@@ -401,6 +423,8 @@ input[type=file]{display:none}
 <div class="sheet" id="clipSheet">
   <div class="sh-head">分镜与台词<button class="close" onclick="closeSheets()"><svg class="s"><use href="#i-close"/></svg></button></div>
   <div class="sh-body">
+    <label>人物形象库（选角色自动带入设定与参考图）</label>
+    <button class="btn-ghost" style="width:100%;display:flex;justify-content:space-between;align-items:center" onclick="openCharacterSheet()"><span id="charPickName">未选择 · 点此挑选人物</span><span>选择 ▸</span></button>
     <label>角色设定（固定角色，保证镜头一致）</label>
     <input id="character" value="蓝长发女仆鲸鱼娘，深蓝白女仆装，白色蕾丝头饰，鲸鱼尾鳍装饰，蓝色眼睛">
     <label>画风与光影</label>
@@ -456,6 +480,37 @@ input[type=file]{display:none}
 <input id="fileRec" type="file" accept="audio/*" capture="microphone">
 <input id="fileVideo" type="file" accept="video/*">
 <input id="fileAudio" type="file" accept="audio/*">
+<input id="fileCharRef" type="file" accept="image/*">
+
+<!-- 人物形象库 -->
+<div class="sheet" id="characterSheet">
+  <div class="sh-head">人物形象库<button class="close" onclick="closeSheets()"><svg class="s"><use href="#i-close"/></svg></button></div>
+  <div class="sh-body">
+    <div class="char-form hidden" id="charForm">
+      <div class="row" style="justify-content:space-between;margin-bottom:8px">
+        <b style="font-size:13px;color:#f2f2f2" id="charFormTitle">新增人物形象</b>
+        <button class="btn-ghost" style="height:26px" onclick="toggleCharForm()">取消</button>
+      </div>
+      <label>人物名称</label>
+      <input id="charName" placeholder="例如：小八 · 蓝发女仆鲸鱼娘">
+      <label>外观描述（中文，用于提示词）</label>
+      <textarea id="charDesc" rows="2" placeholder="发色、瞳色、服装、头饰、气质"></textarea>
+      <label>英文提示词（留空则自动用外观描述）</label>
+      <input id="charPrompt" placeholder="blue long hair maid girl, blue eyes, ...">
+      <label>标签（逗号分隔，可选）</label>
+      <input id="charTags" placeholder="女仆,蓝发,默认">
+      <label>参考图（可选，上传后生成时保持同一张脸与服装）</label>
+      <div class="row">
+        <button class="btn-ghost" style="flex:1" onclick="fileMode='char_ref';document.getElementById('fileCharRef').click()">选择参考图</button>
+        <span id="charRefName" style="font-size:10px;color:#999;flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">未选择</span>
+      </div>
+      <button class="btn-primary" style="margin-top:10px" onclick="saveCharacter()">保存人物形象</button>
+    </div>
+    <div class="char-grid" id="charGrid"></div>
+    <div class="hint" id="charHint">点人物卡片即可选用：自动带入角色设定与参考图，一键生成时尽量保持形象一致。</div>
+  </div>
+  <div class="sh-foot"><button class="btn-primary" onclick="toggleCharForm()">+ 新增人物形象</button></div>
+</div>
 
 <!-- 字幕 -->
 <div class="sheet" id="subSheet">
@@ -521,6 +576,11 @@ input[type=file]{display:none}
 var base = '';
 var voices = [];
 var selectedVoice = 'xiaoba';
+var characters = [];
+var selectedCharacterId = '';
+var selectedCharacterRef = '';
+var editingCharacterId = '';
+var charFormRef = '';
 var voiceTab = 0;
 var currentOutput = null;
 var localVideoUrl = null;
@@ -944,7 +1004,7 @@ function init(){
   document.getElementById('backend').value = base;
   document.getElementById('character').value = state.character;
   document.getElementById('style').value = state.style;
-  renderAll(); showTools('main'); loadVoices(); checkHealth();
+  renderAll(); showTools('main'); loadVoices(); loadCharacters(); checkHealth();
   showHome('clip'); loadDrafts();
 }
 function renderAll(){ renderClips(); renderShotEditor(); renderSubEditor(); renderTimelineMeta(); }
@@ -1140,6 +1200,7 @@ function openSheet(id){
   document.getElementById('mask').classList.add('on');
   if(id==='clipSheet'){state.character=document.getElementById('character').value;state.style=document.getElementById('style').value}
   if(id==='voiceSheet')renderVoiceGrid();
+  if(id==='characterSheet')loadCharacters();
 }
 function closeSheets(){
   document.querySelectorAll('.sheet').forEach(function(s){s.classList.remove('on')});
@@ -1182,6 +1243,100 @@ function renderVoiceGrid(){
     b.onclick=function(){selectedVoice=v.id;renderVoiceGrid();renderTimelineMeta();autoSave()};
     g.appendChild(b);
   });
+}
+
+/* character library */
+function openCharacterSheet(){ openSheet('characterSheet') }
+function loadCharacters(){
+  fetch(base+'/characters').then(function(r){return r.json()}).then(function(d){
+    characters=d.characters||[];
+    if(!selectedCharacterId && characters.length){
+      var def=characters.filter(function(c){return c.builtin})[0]||characters[0];
+      selectedCharacterId=def.id; selectedCharacterRef=def.reference||'';
+    }
+    renderCharacterGrid(); renderCharPick();
+  }).catch(function(){ characters=[]; renderCharacterGrid(); });
+}
+function renderCharPick(){
+  var el=document.getElementById('charPickName'); if(!el)return;
+  var c=characters.filter(function(x){return x.id===selectedCharacterId})[0];
+  el.textContent=c?('已选：'+c.name):'未选择 · 点此挑选人物';
+}
+function renderCharacterGrid(){
+  var g=document.getElementById('charGrid'); if(!g)return;
+  g.innerHTML='';
+  if(!characters.length){
+    g.innerHTML='<div class="hint" style="grid-column:1/-1;text-align:center;padding:18px 0">暂无人物形象，点下方新增</div>';
+    return;
+  }
+  characters.forEach(function(c){
+    var el=document.createElement('div');
+    el.className='char-card'+(c.id===selectedCharacterId?' sel':'');
+    var pic=c.avatar?assetUrl(c.avatar):'cover0.jpg';
+    el.innerHTML='<div class="pic"><img src="'+pic+'">'+
+      (c.builtin?'<span class="badge">默认</span>':(c.reference?'<span class="badge ref">参考图</span>':''))+'</div>'+
+      '<div class="meta"><div class="nm"></div><div class="ds"></div>'+
+      '<div class="ops"><button class="use">选用</button><button class="ed">编辑</button>'+
+      (c.builtin?'':'<button class="del">删除</button>')+'</div></div>';
+    el.querySelector('.nm').textContent=c.name;
+    el.querySelector('.ds').textContent=c.description||c.prompt||'无描述';
+    el.querySelector('.pic').onclick=function(){chooseCharacter(c)};
+    el.querySelector('.use').onclick=function(){chooseCharacter(c)};
+    el.querySelector('.ed').onclick=function(e){e.stopPropagation();toggleCharForm(c.id)};
+    var del=el.querySelector('.del');
+    if(del)del.onclick=function(e){e.stopPropagation();deleteCharacter(c.id)};
+    g.appendChild(el);
+  });
+}
+function chooseCharacter(c){
+  selectedCharacterId=c.id; selectedCharacterRef=c.reference||'';
+  state.character=c.description||c.prompt||'';
+  document.getElementById('character').value=state.character;
+  renderCharPick(); renderCharacterGrid(); closeSheets();
+  toast('已选用人物：'+c.name+(c.reference?'（含参考图）':'（仅文字设定）'));
+}
+function toggleCharForm(cid){
+  var form=document.getElementById('charForm');
+  if(!cid && !form.classList.contains('hidden')){
+    form.classList.add('hidden'); editingCharacterId=''; charFormRef=''; return;
+  }
+  editingCharacterId=cid||'';
+  charFormRef='';
+  var c=cid?characters.filter(function(x){return x.id===cid})[0]:null;
+  document.getElementById('charFormTitle').textContent=c?('编辑：'+c.name):'新增人物形象';
+  document.getElementById('charName').value=c?c.name:'';
+  document.getElementById('charDesc').value=c?(c.description||''):'';
+  document.getElementById('charPrompt').value=c?(c.prompt||''):'';
+  document.getElementById('charTags').value=c?((c.tags||[]).join(',')):'';
+  document.getElementById('charRefName').textContent='未选择';
+  form.classList.remove('hidden');
+  form.scrollIntoView({behavior:'smooth',block:'start'});
+}
+function saveCharacter(){
+  var name=document.getElementById('charName').value.trim();
+  var desc=document.getElementById('charDesc').value.trim();
+  if(!name){toast('请填写人物名称');return}
+  var fd=new FormData();
+  fd.append('name',name);
+  fd.append('description',desc);
+  fd.append('prompt',document.getElementById('charPrompt').value.trim());
+  fd.append('tags',document.getElementById('charTags').value.trim());
+  if(charFormRef)fd.append('ref',charFormRef);
+  var url=editingCharacterId?(base+'/characters/'+editingCharacterId):(base+'/characters');
+  fetch(url,{method:editingCharacterId?'PUT':'POST',body:fd})
+    .then(function(r){if(!r.ok)return r.text().then(function(t){throw new Error(t)});return r.json()})
+    .then(function(c){
+      document.getElementById('charForm').classList.add('hidden');
+      editingCharacterId=''; charFormRef='';
+      selectedCharacterId=c.id; selectedCharacterRef=c.reference||'';
+      loadCharacters(); toast('已保存人物形象：'+c.name);
+    }).catch(function(e){toast('保存失败：'+e)});
+}
+function deleteCharacter(cid){
+  if(!confirm('确定删除这个人物形象？'))return;
+  fetch(base+'/characters/'+cid,{method:'DELETE'}).then(function(r){return r.json()})
+    .then(function(){if(selectedCharacterId===cid){selectedCharacterId='';selectedCharacterRef=''}loadCharacters();toast('已删除')})
+    .catch(function(e){toast('删除失败：'+e)});
 }
 function loadVoices(){
   fetch(base+'/voices').then(function(r){return r.json()}).then(function(d){
@@ -1252,6 +1407,10 @@ function onFileChosen(input){
       .catch(function(e){toast('注册失败：'+e)});
   } else if(fileMode==='asr_video_clip'){
     startClipFlow(f); input.value=''; return;
+  } else if(fileMode==='char_ref'){
+    charFormRef=f;
+    document.getElementById('charRefName').textContent=f.name;
+    input.value=''; return;
   } else {
     var fd2=new FormData(); fd2.append('file',f);
     document.getElementById('asrOut').textContent='本机 whisper-small 识别中，约需十几秒...';
@@ -1361,6 +1520,7 @@ function startGenerate(){
   document.getElementById('genStep').textContent='共 '+state.shots.length+' 镜 · 约 '+Math.ceil(state.shots.length*3.5)+' 分钟';
   var payload={shots:state.shots.map(function(s){return {visual:s.visual,text:s.text,motion:s.motion}}),
     character:state.character,style:state.style,clone_id:selectedVoice||null,
+    character_id:selectedCharacterId||null,character_ref:selectedCharacterRef||'',
     shot_duration:state.shotDuration};
   closeSheets();
   fetch(base+'/jobs',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)})

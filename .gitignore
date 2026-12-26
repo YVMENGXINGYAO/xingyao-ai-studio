@@ -21,6 +21,8 @@ app/backend/__pycache__/
 app/backend/outputs/
 app/backend/temp/
 app/backend/drafts/
+app/backend/characters/
+app/backend/characters.json
 
 # Editors / OS
 .DS_Store

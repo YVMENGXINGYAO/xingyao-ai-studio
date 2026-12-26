@@ -1,13 +1,16 @@
 # 星瑤AI工坊
 
-本地算力驱动的 AI 漫剧 / 短视频创作与剪辑 Android 应用（v1.7）。界面按「快影」剪辑器风格设计，前端为 WebView 单页应用，后端为 FastAPI + ComfyUI + FFmpeg，全部在本机运行，不依赖云端付费接口。
+本地算力驱动的 AI 漫剧 / 短视频创作与剪辑 Android 应用（v1.8）。界面按「快影」剪辑器风格设计，前端为 WebView 单页应用，后端为 FastAPI + ComfyUI + FFmpeg，全部在本机运行，不依赖云端付费接口。
+
+> 接手维护请看 **[交接文档 HANDOVER.md](HANDOVER.md)**（含本机模型路径、接口清单、数据持久化、构建与 GitHub 同步流程、排坑记录与后续待办）。
 
 ## 功能
 
 - **首页**：AI生成 / 开始剪辑 两个入口；本地草稿只展示真实成片与剪辑中工程，可按「全部 / 剪辑中 / 已成片」筛选。
 - **真剪辑**：导入视频后自动按 ~3 秒分段，支持分割、删除、前移、后移、复制、原声开关、逐段字幕编辑；播放头与时间轴映射到原视频真实时间；每步操作自动保存草稿，下次打开可继续编辑。
 - **一键导出**：本机 FFmpeg 按片段裁剪拼接、烧录白字黑描边字幕、保留原声（可关闭）并与逐段克隆配音混音，导出后自动成为「已成片」草稿。
-- **AI 重绘**：用当前分镜台词调用本机 SD1.5 动漫文生图 + Wan2.1 VACE 图生视频生成日漫质感镜头。
+- **人物形象库**：内置「小八 · 蓝发女仆鲸鱼娘」参考图，支持自建角色（名称、外观描述、英文提示词、标签、参考图）；选用后自动带入设定，有参考图时走 SD1.5 img2img（denoise 0.55）生成关键帧，保持五官与服装一致。
+- **AI 重绘**：用当前分镜台词调用本机 SD1.5 动漫文生图/图生图 + Wan2.1 VACE 图生视频生成日漫质感镜头。
 - **克隆配音 / 自动字幕**：可接入本机 CosyVoice2 零样本音色克隆与 whisper-small 语音识别；支持录制或导入参考音频新增音色。
 
 ## 目录结构
@@ -26,14 +29,15 @@ app/
     comfy_client.py              ComfyUI API 客户端
     media.py                     TTS / 字幕烧录 / 混音 / 视频拼接
     drafts_store.py              草稿持久化与 FFmpeg 真剪辑导出
+    characters_store.py          人物形象库持久化与参考图归一化
     local_ai.py                  CosyVoice2 / whisper-small 桥接
     asr_worker.py / clone_once_worker.py  独立子进程推理脚本
     config.py                    低显存参数与可执行文件路径
-    workflows/*.json             ComfyUI 低显存工作流（672×384）
+    workflows/*.json             ComfyUI 低显存工作流（文生图 / 人物参考图 img2img / Wan VACE）
   build_apk.py                   aapt2 + javac + d8 + zipalign + apksigner 打包脚本
   start_all.bat                  一键启动 ComfyUI 与后端
   download_models.py             从 ModelScope 下载最小开源模型集
-  星瑤AI工坊.apk                 已签名的 v1.7 安装包
+  星瑤AI工坊.apk                 已签名的 v1.8 安装包
 samples/                         三段效果样片
 ```
 

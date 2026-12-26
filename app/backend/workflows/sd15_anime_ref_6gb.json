@@ -1,0 +1,11 @@
+{
+  "1": {"class_type": "LoadImage", "inputs": {"image": "ref_whale_maid.jpg"}},
+  "2": {"class_type": "ImageScale", "inputs": {"image": ["1", 0], "width": 672, "height": 384, "upscale_method": "lanczos", "crop": "center"}},
+  "3": {"class_type": "CLIPTextEncode", "inputs": {"text": "masterpiece, best quality, anime", "clip": ["4", 1]}},
+  "4": {"class_type": "CheckpointLoaderSimple", "inputs": {"ckpt_name": "AnythingV5V3_v5PrtRE.safetensors"}},
+  "5": {"class_type": "CLIPTextEncode", "inputs": {"text": "lowres, bad anatomy, bad hands, text, watermark, blurry", "clip": ["4", 1]}},
+  "6": {"class_type": "VAEEncode", "inputs": {"pixels": ["2", 0], "vae": ["4", 2]}},
+  "7": {"class_type": "KSampler", "inputs": {"seed": 12345, "steps": 12, "cfg": 7.0, "sampler_name": "euler", "scheduler": "normal", "denoise": 0.55, "model": ["4", 0], "positive": ["3", 0], "negative": ["5", 0], "latent_image": ["6", 0]}},
+  "8": {"class_type": "VAEDecode", "inputs": {"samples": ["7", 0], "vae": ["4", 2]}},
+  "9": {"class_type": "SaveImage", "inputs": {"filename_prefix": "keyframe_ref", "images": ["8", 0]}}
+}
