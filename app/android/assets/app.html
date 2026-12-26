@@ -329,7 +329,7 @@ input[type=file]{display:none}
   <div class="home-page hidden" id="mine">
     <div class="mine-head">
       <div class="mine-avatar">漫</div>
-      <div><b>星瑤AI工坊</b><span>本机算力版 · v1.8</span></div>
+      <div><b>星瑤AI工坊</b><span>本机算力版 · v1.9</span></div>
     </div>
     <div class="mine-list">
       <div class="mine-row" onclick="openCharacterSheet()"><div><span class="ic"><svg><use href="#i-user"/></svg></span>人物形象库</div><svg><use href="#i-right"/></svg></div>
@@ -421,7 +421,7 @@ input[type=file]{display:none}
 
 <!-- 分镜与角色编辑 -->
 <div class="sheet" id="clipSheet">
-  <div class="sh-head">分镜与台词<button class="close" onclick="closeSheets()"><svg class="s"><use href="#i-close"/></svg></button></div>
+  <div class="sh-head">分镜与台词<button class="btn-ghost" style="position:absolute;left:14px;top:12px;height:26px" onclick="clearStoryboard()">清空填写</button><button class="close" onclick="closeSheets()"><svg class="s"><use href="#i-close"/></svg></button></div>
   <div class="sh-body">
     <label>人物形象库（选角色自动带入设定与参考图）</label>
     <button class="btn-ghost" style="width:100%;display:flex;justify-content:space-between;align-items:center" onclick="openCharacterSheet()"><span id="charPickName">未选择 · 点此挑选人物</span><span>选择 ▸</span></button>
@@ -462,6 +462,8 @@ input[type=file]{display:none}
 <div class="sheet" id="sourceSheet">
   <div class="sh-head">选择音源输入方式<button class="close" onclick="closeSheets()"><svg class="s"><use href="#i-close"/></svg></button></div>
   <div class="sh-body">
+    <label id="cloneNameLabel">新音色名（字母/数字/下划线）</label>
+    <input id="cloneName" placeholder="如 xingyao_voice">
     <div class="source-btn" onclick="pickFile('rec')">
       <div><span class="ic"><svg class="s"><use href="#i-mic"/></svg></span><span>录制音频</span></div>
       <svg class="s"><use href="#i-right"/></svg>
@@ -531,14 +533,15 @@ input[type=file]{display:none}
 <div class="sheet" id="settingSheet">
   <div class="sh-head">后端与算力设置<button class="close" onclick="closeSheets()"><svg class="s"><use href="#i-close"/></svg></button></div>
   <div class="sh-body">
-    <label>后端地址（电脑上启动 start_all.bat 后的地址）</label>
-    <input id="backend" placeholder="http://10.0.2.2:8000">
+    <label>后端地址（电脑上启动 start_all.bat 后显示的局域网地址）</label>
+    <input id="backend" placeholder="http://192.168.x.x:8000">
     <div style="display:flex;gap:8px;margin-top:8px">
       <button class="btn-ghost" style="flex:1" onclick="saveBackend()">保存并检测</button>
       <button class="btn-ghost" style="flex:1" onclick="setProfile('local')">本机 480p 免费</button>
       <button class="btn-ghost" style="flex:1" onclick="setProfile('remote')">远程 GPU 720p</button>
     </div>
     <div class="hint" id="healthTxt">未连接</div>
+    <div class="hint" id="backendHint">模拟器填 http://10.0.2.2:8000；真机填电脑局域网 IP（电脑运行 start_all.bat 会打印地址）。手机与电脑需在同一 Wi-Fi / 热点下。</div>
     <label>导出分辨率</label>
     <div style="display:flex;gap:8px">
       <button class="btn-ghost" style="flex:1" onclick="setQuality('480P')">480P</button>
@@ -581,6 +584,8 @@ var selectedCharacterId = '';
 var selectedCharacterRef = '';
 var editingCharacterId = '';
 var charFormRef = '';
+var voiceAddMode = false;
+var backendOnline = false;
 var voiceTab = 0;
 var currentOutput = null;
 var localVideoUrl = null;
@@ -676,7 +681,26 @@ var audioTools = [
 
 function toast(msg){
   var t=document.getElementById('toast'); t.textContent=msg; t.classList.add('on');
-  clearTimeout(t._tm); t._tm=setTimeout(function(){t.classList.remove('on')},2600);
+  clearTimeout(t._tm); t._tm=setTimeout(function(){t.classList.remove('on')},3200);
+}
+function errText(e){
+  var s=String(e&&e.message||e||'未知错误');
+  if(s.indexOf('Failed to fetch')>=0||s.indexOf('NetworkError')>=0){
+    return '未连接电脑后端：请到「我的 → 后端与算力设置」填写电脑局域网 IP（电脑启动 start_all.bat 时会显示）';
+  }
+  return s;
+}
+function apiFetch(path,opts){
+  return fetch(base+path,opts)
+    .then(function(r){
+      if(!r.ok)return r.text().then(function(t){
+        var msg=t||('HTTP '+r.status);
+        try{var j=JSON.parse(t);msg=j.detail||j.message||msg}catch(e){}
+        throw new Error(msg.slice(0,260));
+      });
+      return r;
+    })
+    .catch(function(e){throw new Error(errText(e))});
 }
 
 /* home navigation and drafts */
@@ -705,9 +729,18 @@ function showEditor(mode){
   document.getElementById('home').classList.add('hidden');
   document.getElementById('editor').classList.remove('hidden');
   toolPage=0; showTools('main');
-  if(mode==='ai'){openSheet('clipSheet');toast('编辑分镜后点「一键生成视频」')}
+  if(mode==='ai'){openSheet('clipSheet');loadCharacters();loadVoices();toast('编辑分镜后点「一键生成视频」')}
 }
 function startAI(){ showEditor('ai') }
+function clearStoryboard(){
+  selectedCharacterId=''; selectedCharacterRef='';
+  state.character=''; state.style='';
+  state.shots=[{visual:'',text:'',motion:'缓慢推镜'}];
+  document.getElementById('character').value='';
+  document.getElementById('style').value='';
+  renderAll(); renderCharPick();
+  toast('已清空，可重新填写角色、画风与分镜');
+}
 function startClip(){
   /* do not enter the editor until a video has been picked */
   fileMode='asr_video_clip';
@@ -1198,13 +1231,14 @@ function openSheet(id){
   closeSheets();
   document.getElementById(id).classList.add('on');
   document.getElementById('mask').classList.add('on');
-  if(id==='clipSheet'){state.character=document.getElementById('character').value;state.style=document.getElementById('style').value}
-  if(id==='voiceSheet')renderVoiceGrid();
+  if(id==='clipSheet'){state.character=document.getElementById('character').value;state.style=document.getElementById('style').value;renderCharPick()}
+  if(id==='voiceSheet'){renderVoiceGrid();loadVoices()}
   if(id==='characterSheet')loadCharacters();
 }
 function closeSheets(){
   document.querySelectorAll('.sheet').forEach(function(s){s.classList.remove('on')});
   document.getElementById('mask').classList.remove('on');
+  voiceAddMode=false;
 }
 function hasOpenSheet(){return !!document.querySelector('.sheet.on')}
 function appBack(){
@@ -1227,12 +1261,15 @@ function renderVoiceTabs(){
   document.querySelectorAll('#voiceTabs button').forEach(function(b,i){b.classList.toggle('on',i===voiceTab)});
   renderVoiceGrid();
 }
+function openCloneSheet(){
+  voiceAddMode=true;
+  var nm=document.getElementById('cloneName');
+  nm.value=document.getElementById('speakerId').value||('voice_'+Math.floor(1000+Math.random()*9000));
+  document.getElementById('sourceHint').textContent='填写音色名后，录制或导入 5–15 秒清晰人声，即注册为本机 CosyVoice2 克隆音色；此页「从视频提取」与「导入本地音频」都会用于克隆，不会走字幕识别。';
+  openSheet('sourceSheet');
+}
 function renderVoiceGrid(){
   var g=document.getElementById('voiceGrid'); g.innerHTML='';
-  var add=document.createElement('button'); add.className='vtile add';
-  add.innerHTML='<span class="plus">+</span><span>新增</span>';
-  add.onclick=function(){fileMode='clone';openSheet('sourceSheet')};
-  g.appendChild(add);
   var list=voices.slice();
   if(voiceTab===1)list=list.filter(function(v){return v.type==='clone'});
   else if(voiceTab===2)list=list.filter(function(v){return v.type!=='clone'});
@@ -1243,19 +1280,36 @@ function renderVoiceGrid(){
     b.onclick=function(){selectedVoice=v.id;renderVoiceGrid();renderTimelineMeta();autoSave()};
     g.appendChild(b);
   });
+  if(!list.length){
+    var tip=document.createElement('div');
+    tip.style.cssText='grid-column:1/-1;font-size:11px;color:#999;padding:8px 2px';
+    tip.innerHTML=backendOnline?'此分类暂无音色':'未连接电脑后端，无法加载音色。<button class="btn-ghost" style="height:26px;margin-left:6px" onclick="openSheet(\'settingSheet\')">设置后端地址</button>';
+    g.appendChild(tip);
+  }
+  var add=document.createElement('button'); add.className='vtile add';
+  add.innerHTML='<span class="plus">+</span><span>新增</span>';
+  add.onclick=openCloneSheet;
+  g.appendChild(add);
 }
 
 /* character library */
 function openCharacterSheet(){ openSheet('characterSheet') }
 function loadCharacters(){
-  fetch(base+'/characters').then(function(r){return r.json()}).then(function(d){
+  return apiFetch('/characters').then(function(r){return r.json()}).then(function(d){
     characters=d.characters||[];
     if(!selectedCharacterId && characters.length){
       var def=characters.filter(function(c){return c.builtin})[0]||characters[0];
       selectedCharacterId=def.id; selectedCharacterRef=def.reference||'';
+      if(!document.getElementById('character').value.trim()){
+        state.character=def.description||def.prompt||'';
+        document.getElementById('character').value=state.character;
+      }
     }
     renderCharacterGrid(); renderCharPick();
-  }).catch(function(){ characters=[]; renderCharacterGrid(); });
+  }).catch(function(e){
+    characters=[]; renderCharacterGrid(); renderCharPick();
+    document.getElementById('charHint').textContent=errText(e);
+  });
 }
 function renderCharPick(){
   var el=document.getElementById('charPickName'); if(!el)return;
@@ -1322,45 +1376,64 @@ function saveCharacter(){
   fd.append('prompt',document.getElementById('charPrompt').value.trim());
   fd.append('tags',document.getElementById('charTags').value.trim());
   if(charFormRef)fd.append('ref',charFormRef);
-  var url=editingCharacterId?(base+'/characters/'+editingCharacterId):(base+'/characters');
-  fetch(url,{method:editingCharacterId?'PUT':'POST',body:fd})
-    .then(function(r){if(!r.ok)return r.text().then(function(t){throw new Error(t)});return r.json()})
+  var url=(editingCharacterId?'/characters/'+editingCharacterId:'/characters');
+  busy(true,'正在保存人物形象...',name+(charFormRef?' · 含参考图':' · 仅文字设定'));
+  apiFetch(url,{method:editingCharacterId?'PUT':'POST',body:fd})
+    .then(function(r){return r.json()})
     .then(function(c){
       document.getElementById('charForm').classList.add('hidden');
       editingCharacterId=''; charFormRef='';
       selectedCharacterId=c.id; selectedCharacterRef=c.reference||'';
       loadCharacters(); toast('已保存人物形象：'+c.name);
-    }).catch(function(e){toast('保存失败：'+e)});
+    }).catch(function(e){toast('保存失败：'+e.message)})
+    .finally(function(){busy(false)});
 }
 function deleteCharacter(cid){
   if(!confirm('确定删除这个人物形象？'))return;
-  fetch(base+'/characters/'+cid,{method:'DELETE'}).then(function(r){return r.json()})
+  apiFetch('/characters/'+cid,{method:'DELETE'}).then(function(r){return r.json()})
     .then(function(){if(selectedCharacterId===cid){selectedCharacterId='';selectedCharacterRef=''}loadCharacters();toast('已删除')})
-    .catch(function(e){toast('删除失败：'+e)});
+    .catch(function(e){toast('删除失败：'+e.message)});
 }
 function loadVoices(){
-  fetch(base+'/voices').then(function(r){return r.json()}).then(function(d){
+  return apiFetch('/voices').then(function(r){return r.json()}).then(function(d){
     voices=d.voices||[]; renderVoiceGrid(); renderTimelineMeta();
+    return checkHealth();
+  }).catch(function(e){
+    voices=[]; renderVoiceGrid(); renderTimelineMeta();
     checkHealth();
-  }).catch(function(){});
+  });
 }
 function checkHealth(){
-  fetch(base+'/health').then(function(r){return r.json()}).then(function(d){
+  return fetch(base+'/health').then(function(r){if(!r.ok)throw new Error('HTTP '+r.status);return r.json()}).then(function(d){
+    backendOnline=true;
     var txt='ComfyUI '+(d.comfy_online?'在线':'未启动')+' · 克隆音色 '+(d.tts_clone_ready?'就绪':'缺失')+
       ' · 自动字幕 '+(d.asr_ready?'可用':'缺失');
     document.getElementById('healthTxt').textContent=txt;
     document.getElementById('mineHealth').textContent=txt;
-    document.getElementById('searchTxt').textContent=d.comfy_online?'已连接 · '+txt.split(' · ')[0]:'未连接 · 点此设置';
+    document.getElementById('searchTxt').textContent=d.comfy_online?'已连接 · '+txt.split(' · ')[0]:'已连接 · ComfyUI 未启动';
+    if(d.suggested_backend){
+      document.getElementById('backendHint').textContent='电脑局域网地址：'+d.suggested_backend+'（手机与电脑同网络时填这个；模拟器填 10.0.2.2）';
+    }
+    renderVoiceGrid();
+    return d;
   }).catch(function(){
-    document.getElementById('healthTxt').textContent='未连接，请确认电脑已启动 start_all.bat';
-    document.getElementById('mineHealth').textContent='未连接，请确认电脑已启动 start_all.bat';
+    backendOnline=false;
+    var tip='未连接，请确认电脑已启动 start_all.bat 并在「后端与算力设置」填电脑局域网 IP';
+    document.getElementById('healthTxt').textContent=tip;
+    document.getElementById('mineHealth').textContent=tip;
     document.getElementById('searchTxt').textContent='未连接 · 设置';
+    renderVoiceGrid();
+    if(!window._setupHinted){window._setupHinted=true;toast('未连接后端：手机请点「我的 → 后端与算力设置」填电脑局域网 IP')}
   });
 }
 function saveBackend(){
-  base=document.getElementById('backend').value.trim().replace(/\/$/,'');
+  var raw=document.getElementById('backend').value.trim().replace(/\/$/,'');
+  if(raw && !/^https?:\/\//.test(raw))raw='http://'+raw;
+  base=raw;
+  document.getElementById('backend').value=base;
   try{Bridge.setBackendUrl(base)}catch(e){}
-  checkHealth();loadVoices();toast('后端地址已保存');
+  checkHealth().then(loadVoices);
+  toast('后端地址已保存，正在检测...');
 }
 function setProfile(p){
   fetch(base+'/config/comfy',{method:'POST',headers:{'Content-Type':'application/json'},
@@ -1373,9 +1446,9 @@ function speakPreview(){
   if(!text){toast('请输入需要配音的文字');return}
   var btn=document.getElementById('speakBtn'), st=document.getElementById('voiceStatus');
   btn.disabled=true; st.textContent='正在用 '+(voiceName(selectedVoice)||'默认女声')+' 合成配音...';
-  fetch(base+'/tts/speak',{method:'POST',headers:{'Content-Type':'application/json'},
+  apiFetch('/tts/speak',{method:'POST',headers:{'Content-Type':'application/json'},
     body:JSON.stringify({text:text,voice_id:selectedVoice})})
-    .then(function(r){if(!r.ok)return r.text().then(function(t){throw new Error(t)});return r.blob()})
+    .then(function(r){return r.blob()})
     .then(function(blob){
       var url=URL.createObjectURL(blob);
       var a=new Audio(url); a.play();
@@ -1383,13 +1456,14 @@ function speakPreview(){
       var target=state.shots[0]||state.shots[state.shots.length-1];
       if(target){target.text=text;renderAll();renderShotEditor();autoSave()}
     })
-    .catch(function(e){st.textContent='生成失败：'+String(e).slice(0,120)})
+    .catch(function(e){st.textContent='生成失败：'+e.message.slice(0,160)})
     .finally(function(){btn.disabled=false});
 }
 
 /* file picking: clone voice or ASR */
 function pickFile(mode){
-  fileMode=mode==='rec'?'clone':mode==='video'?'asr_video':'asr_audio';
+  var fromClone=voiceAddMode&&(mode==='video'||mode==='audio');
+  fileMode=fromClone?'clone':(mode==='rec'?'clone':mode==='video'?'asr_video':'asr_audio');
   closeSheets();
   if(mode==='rec')document.getElementById('fileRec').click();
   else if(mode==='video')document.getElementById('fileVideo').click();
@@ -1398,13 +1472,17 @@ function pickFile(mode){
 function onFileChosen(input){
   var f=input.files&&input.files[0]; if(!f)return;
   if(fileMode==='clone'){
-    var sid=document.getElementById('speakerId').value.trim();
-    if(!/^[a-zA-Z0-9_]+$/.test(sid)){toast('请先在「设置」里填写音色名（字母/数字/下划线）');openSheet('settingSheet');input.value='';return}
+    var sid=(document.getElementById('cloneName').value||document.getElementById('speakerId').value||'').trim();
+    if(!sid)sid='voice_'+Math.floor(1000+Math.random()*9000);
+    if(!/^[a-zA-Z0-9_]+$/.test(sid)){toast('音色名只能用字母/数字/下划线，如 my_voice');input.value='';return}
+    document.getElementById('speakerId').value=sid;
     var fd=new FormData(); fd.append('sample',f); fd.append('speaker_id',sid);
-    toast('正在注册克隆音色 '+sid+'...');
-    fetch(base+'/tts/clone',{method:'POST',body:fd}).then(function(r){return r.json()})
+    busy(true,'正在注册克隆音色 '+sid+'...',f.name+' · 本机 CosyVoice2');
+    apiFetch('/tts/clone',{method:'POST',body:fd}).then(function(r){return r.json()})
       .then(function(){selectedVoice=sid;loadVoices();toast('克隆音色已添加：'+sid)})
-      .catch(function(e){toast('注册失败：'+e)});
+      .catch(function(e){toast('注册失败：'+e.message)})
+      .finally(function(){busy(false);input.value='';voiceAddMode=false});
+    return;
   } else if(fileMode==='asr_video_clip'){
     startClipFlow(f); input.value=''; return;
   } else if(fileMode==='char_ref'){
@@ -1430,6 +1508,7 @@ function onFileChosen(input){
 document.getElementById('fileRec').onchange=function(){onFileChosen(this)};
 document.getElementById('fileVideo').onchange=function(){onFileChosen(this)};
 document.getElementById('fileAudio').onchange=function(){onFileChosen(this)};
+document.getElementById('fileCharRef').onchange=function(){onFileChosen(this)};
 function importStoryboard(){
   if(!asrStoryboard.length)return;
   state.shots=asrStoryboard.map(function(s){return {visual:s.visual,text:s.text,motion:s.motion}});
@@ -1523,9 +1602,9 @@ function startGenerate(){
     character_id:selectedCharacterId||null,character_ref:selectedCharacterRef||'',
     shot_duration:state.shotDuration};
   closeSheets();
-  fetch(base+'/jobs',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)})
+  apiFetch('/jobs',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)})
     .then(function(r){return r.json()}).then(function(j){poll(j.id)})
-    .catch(function(e){mask.style.display='none';toast('提交失败：'+e)});
+    .catch(function(e){mask.style.display='none';toast('提交失败：'+e.message)});
 }
 function poll(id){
   fetch(base+'/jobs/'+id).then(function(r){return r.json()}).then(function(j){

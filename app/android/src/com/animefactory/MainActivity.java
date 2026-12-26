@@ -7,6 +7,7 @@ import android.content.Intent;
 import android.content.SharedPreferences;
 import android.net.Uri;
 import android.os.Bundle;
+import android.provider.MediaStore;
 import android.os.Environment;
 import android.webkit.JavascriptInterface;
 import android.webkit.ValueCallback;
@@ -63,9 +64,25 @@ public class MainActivity extends Activity {
             if (act.uploadMessage != null) act.uploadMessage.onReceiveValue(null);
             act.uploadMessage = cb;
             try {
-                Intent intent = new Intent(Intent.ACTION_GET_CONTENT);
+                Intent intent = null;
+                if (params.isCaptureEnabled()) {
+                    String[] accept = params.getAcceptTypes();
+                    if (accept != null && accept.length > 0 && accept[0].startsWith("audio")) {
+                        intent = new Intent(MediaStore.Audio.Media.RECORD_SOUND_ACTION);
+                        if (intent.resolveActivity(act.getPackageManager()) == null) {
+                            intent = null;
+                        }
+                    }
+                }
+                if (intent == null) {
+                    intent = params.createIntent();
+                }
+                if (intent == null) {
+                    intent = new Intent(Intent.ACTION_GET_CONTENT);
+                    intent.setType("*/*");
+                }
                 intent.addCategory(Intent.CATEGORY_OPENABLE);
-                intent.setType("*/*");
+                intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
                 act.startActivityForResult(Intent.createChooser(intent, "选择文件"), REQ_FILE);
                 return true;
             } catch (Exception e) {
@@ -101,6 +118,7 @@ public class MainActivity extends Activity {
         if (requestCode == REQ_FILE && uploadMessage != null) {
             Uri[] results = null;
             if (resultCode == RESULT_OK && data != null) {
+                data.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
                 String s = data.getDataString();
                 if (s != null) results = new Uri[]{Uri.parse(s)};
                 else if (data.getClipData() != null) {

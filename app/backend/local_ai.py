@@ -7,6 +7,7 @@ we call ComfyUI /free before starting the clone engine, and stop it afterwards.
 """
 import json
 import os
+import re
 import subprocess
 import sys
 import time
@@ -14,7 +15,7 @@ from pathlib import Path
 
 import httpx
 
-from config import TEMP
+from config import FFMPEG, TEMP
 
 CLONE_ROOT = Path(os.getenv('CLONE_ROOT', 'tts-clone'))
 VENV_PY = CLONE_ROOT / 'venv' / 'Scripts' / 'python.exe'
@@ -108,14 +109,34 @@ def stop_clone():
 
 
 def register_voice(speaker_id: str, sample: bytes, ext: str = '.wav', prompt_text: str = '') -> dict:
-    """Store a custom reference voice sample for zero-shot cloning."""
+    """Validate and store a custom reference voice sample for zero-shot cloning."""
+    if not sample or len(sample) < 2048:
+        raise RuntimeError('音频样本为空或过小（请录制/导入 5–15 秒清晰人声）')
+    if len(sample) > 60 * 1024 * 1024:
+        raise RuntimeError('音频样本超过 60MB，请截取 5–15 秒人声')
     VOICES_DIR.mkdir(parents=True, exist_ok=True)
     dest = VOICES_DIR / f'{speaker_id}{ext or ".wav"}'
     dest.write_bytes(sample)
+    try:
+        r = subprocess.run([FFMPEG, '-hide_banner', '-i', str(dest), '-f', 'null', '-'],
+                           stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, timeout=60)
+        info = r.stderr.decode('utf-8', 'ignore')
+        m = re.search(r'Duration:\s*(\d+):(\d+):(\d+(?:\.\d+)?)', info)
+        dur = (int(m.group(1)) * 3600 + int(m.group(2)) * 60 + float(m.group(3))) if m else 0
+        if 'Audio:' not in info or dur < 1.0:
+            raise RuntimeError('未能从文件中读到有效人声（需至少 1 秒音频）')
+    except RuntimeError:
+        dest.unlink(missing_ok=True)
+        raise
+    except Exception as e:
+        dest.unlink(missing_ok=True)
+        raise RuntimeError(f'音频校验失败：{e}')
     meta = VOICES_DIR / f'{speaker_id}.json'
     meta.write_text(json.dumps({'speaker_id': speaker_id, 'ref': str(dest),
-                                'prompt_text': prompt_text}, ensure_ascii=False), encoding='utf-8')
-    return {'speaker_id': speaker_id, 'ref': str(dest), 'prompt_text': prompt_text}
+                                'prompt_text': prompt_text, 'duration': round(dur, 2)},
+                               ensure_ascii=False), encoding='utf-8')
+    return {'speaker_id': speaker_id, 'ref': str(dest), 'prompt_text': prompt_text,
+            'duration': round(dur, 2)}
 
 
 def list_voices() -> list:

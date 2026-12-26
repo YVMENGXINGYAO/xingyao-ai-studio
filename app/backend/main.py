@@ -1,6 +1,7 @@
 """FastAPI service for the AI anime short-video APK."""
 from pathlib import Path
 from datetime import datetime
+import socket
 import uuid
 import uvicorn
 from fastapi import FastAPI, UploadFile, File, Form, HTTPException, Request
@@ -55,6 +56,26 @@ class DraftEditRequest(BaseModel):
     mute_original: bool = False
 
 
+def lan_ips() -> list:
+    """Return reachable LAN IPv4 addresses so the phone app can suggest a backend URL."""
+    ips = []
+    try:
+        s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        s.connect(('8.8.8.8', 80))
+        ips.append(s.getsockname()[0])
+        s.close()
+    except Exception:
+        pass
+    try:
+        for info in socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET):
+            ip = info[4][0]
+            if ip not in ips and not ip.startswith('127.'):
+                ips.append(ip)
+    except Exception:
+        pass
+    return [ip for ip in ips if not ip.startswith('169.254.')]
+
+
 @app.get('/health')
 def health():
     url = pipeline.COMFY_URL['value']
@@ -66,6 +87,8 @@ def health():
         'tts_clone_online': bool(local_ai.clone_health()),
         'tts_clone_ready': local_ai.VENV_PY.is_file() and local_ai.REF_XIAOBA.is_file(),
         'asr_ready': (local_ai.CLONE_ROOT / 'models' / 'whisper-small').is_dir(),
+        'lan_ips': lan_ips(),
+        'suggested_backend': ('http://' + lan_ips()[0] + ':8000') if lan_ips() else '',
     }
 
 
@@ -256,7 +279,10 @@ async def clone_voice(sample: UploadFile = File(...), speaker_id: str = Form(...
     ext = Path(sample.filename or '').suffix.lower()
     if ext not in ('.wav', '.mp3', '.m4a', '.flac', '.ogg'):
         ext = '.wav'
-    return local_ai.register_voice(speaker_id, data, ext=ext, prompt_text=prompt_text.strip())
+    try:
+        return local_ai.register_voice(speaker_id, data, ext=ext, prompt_text=prompt_text.strip())
+    except RuntimeError as e:
+        raise HTTPException(400, str(e))
 
 
 @app.post('/tts/speak')

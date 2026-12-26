@@ -1,6 +1,6 @@
 # 星瑤AI工坊 · 项目交接文档
 
-> 版本：v1.8（2026-12-26）｜维护者：YVMENGXINGYAO｜仓库：`YVMENGXINGYAO/xingyao-ai-studio`
+> 版本：v1.9（2026-12-26）｜维护者：YVMENGXINGYAO｜仓库：`YVMENGXINGYAO/xingyao-ai-studio`
 
 ## 1. 一句话概况
 
@@ -13,7 +13,7 @@
 | GitHub 仓库 | `https://github.com/YVMENGXINGYAO/xingyao-ai-studio`（公开，main 分支） |
 | GitHub Release | `https://github.com/YVMENGXINGYAO/xingyao-ai-studio/releases`（每版附 APK） |
 | 本地工作区 | `C:/Users/20755/WorkBuddy/2026-12-26-08-11-46/` |
-| 本机成品 APK | `app/星瑤AI工坊.apk`（v1.8，139917 字节） |
+| 本机成品 APK | `app/星瑤AI工坊.apk`（v1.9，139917 字节） |
 | 发布源目录 | `release/xingyao-ai-studio/`（与 GitHub 仓库内容一致） |
 | 样片 | 工作区根 `style_sample_10s.mp4`、`AnimeFactory_local_sample.mp4`、`AnimeFactory_clone_sample.mp4`；仓库 `samples/` |
 | 交接文档 | 本文件，仓库根目录与工作区根目录各一份 |
@@ -29,7 +29,7 @@
 - TTS/ASR 独立环境：`D:/ai-companion/tools/tts-clone/venv/Scripts/python.exe`，含 CosyVoice2-0.5B、whisper-small、`server.py`（端口 8899），默认「小八」参考音 `D:/xz/小八语音-20261029-2050.wav`。通过 `CLONE_ROOT`、`REF_XIAOBA` 环境变量配置。
 - Android 构建：`app/android-sdk/`（build-tools 34.0.0 + platforms/android-35），JDK `C:/Program Files/Java/jdk-25.0.2/`；无 Gradle，直接 aapt2 + javac + d8 + zipalign + apksigner。
 - 模型（ComfyUI/models）：`AnythingV5V3_v5PrtRE.safetensors`、`wan2.1_vace_1.3B_fp16.safetensors`（FP8 在线量化，勿用 GGUF 版 VACE，不跟随参考图）、`wan_2.1_vae.safetensors`、`umt5-xxl-encoder-q4_k_m.gguf`。
-- 手机连接：同局域网，在应用「我的 → 后端与算力设置」填 `http://<PC局域网IP>:8000`。
+- 手机连接：同局域网，在应用「我的 → 后端与算力设置」填 `http://<PC局域网IP>:8000`；`start_all.bat` 启动时会打印该地址，`/health` 的 `suggested_backend` 也会给出建议值。真机不能用 `10.0.2.2`（那是模拟器地址）。
 
 ## 4. 启动与停止
 
@@ -63,7 +63,7 @@ FastAPI (main.py :8000)
 
 | 方法 | 路径 | 用途 |
 | --- | --- | --- |
-| GET | `/health` | 服务、ComfyUI、克隆音色、ASR 状态 |
+| GET | `/health` | 服务、ComfyUI、克隆音色、ASR 状态、`lan_ips` 与 `suggested_backend` |
 | POST | `/config/comfy` | 切换 ComfyUI 地址与 local/remote 算力档 |
 | GET/POST | `/jobs` | 查询/提交 AI 生成任务（支持 `character_id`、`character_ref`） |
 | GET | `/jobs/{id}` | 轮询任务进度 |
@@ -98,6 +98,15 @@ FastAPI (main.py :8000)
 - **生成联动**：选用人物后 `state.character` 自动填入描述，提交 `/jobs` 时带 `character_id` 与 `character_ref`；若人物有参考图，`pipeline.py` 上传参考图并改用 `workflows/sd15_anime_ref_6gb.json`（SD1.5 img2img，denoise 0.55，注入 `1:image`/`3:text`/`7:steps`）生成关键帧，再交给 Wan VACE 图生视频，以尽量保持五官与服装一致；无参考图则沿用文生图工作流 + 提示词约束。
 - **注意**：SD1.5 img2img 对写实照片与多人合照的一致性有限，建议上传单人脸部/半身清晰日漫图。
 
+## 8.1 v1.9 真机联调修复
+
+- **后端连接**：`MainActivity` 默认 `10.0.2.2` 仅适用于模拟器；真机首次启动连不上时，统一弹出「我的 → 后端与算力设置」引导，`start_all.bat` 打印电脑局域网 IP，`/health` 返回 `lan_ips`/`suggested_backend`；所有请求失败转为中文可操作提示，不再显示 `TypeError: Failed to fetch`。
+- **人物参考图上传**：补上 `fileCharRef.onchange` 绑定（此前选择图片后不会进入 `onFileChosen`，一直显示「未选择」），并在保存时显示进度遮罩。
+- **音色弹窗**：真实音色（小八、默认女声及自建克隆）排在最前，「+ 新增」放最后；断网时在列表内提示并设置后端入口，不再空白。
+- **克隆音色新增**：「+ 新增」弹出音源页时填写音色名（默认自动生成），此流程下「录制音频 / 从视频提取 / 导入本地音频」统一走 `/tts/clone`，不再误走 ASR；后端 `/tts/clone` 用 FFmpeg 校验音频有效性与时长，返回 400 中文错误。
+- **Android 文件选择**：`MainActivity` 改用 `FileChooserParams.createIntent()` 尊重 accept 类型，支持 `RECORD_SOUND_ACTION` 录音，返回 URI 增加 `FLAG_GRANT_READ_URI_PERMISSION`，兼容小米文件选择器。
+- **分镜与台词**：点「AI生成」自动刷新人物库并默认选中内置角色；新增「清空填写」按钮，可将角色、画风与分镜一键清空后从头填写。
+
 ## 9. 构建与 GitHub 同步流程（后续必须遵守）
 
 每次功能改动后按以下顺序收尾：
@@ -123,6 +132,7 @@ FastAPI (main.py :8000)
 - **ASR**：whisper-small 对「智械危机」等专有名词可能误识别（曾识别成「制斜危机」）；短音频需补静音切片分段；fp16 输入需按模型 dtype 转换。
 - **CosyVoice2**：情绪指令会被串读，只用 `speed` 控语速；并发与显存冲突靠串行调度避免。
 - **云端音色**：快影的「帝皇侠/银泉/紫原」等仅为示例，本机离线不可用，已从音色列表移除；真实可用的是「小八」与自建克隆。
+- **真机连不上后端**：绝大多数是后端地址仍为 `10.0.2.2` 或手机与电脑不在同一网络；先看「我的」页是否显示「已连接」，再用 `start_all.bat` 打印的地址重新保存。Windows 防火墙首次可能拦截 8000 端口入站，需允许「专用网络」访问。
 - **6GB 显存耗时**：本机每镜约 3–4 分钟，建议先 1–2 镜试生成再扩分镜。
 - **Windows 路径**：`build_apk.py` 与 `download_models.py` 在仓库版已参数化，本机工作区版仍用绝对路径，二者不要混用。
 
