@@ -1,0 +1,9 @@
+{
+  "1": {"class_type": "CLIPTextEncode", "inputs": {"text": "masterpiece, best quality, anime", "clip": ["4", 1]}},
+  "2": {"class_type": "EmptyLatentImage", "inputs": {"width": 640, "height": 360, "batch_size": 1}},
+  "3": {"class_type": "KSampler", "inputs": {"seed": 12345, "steps": 20, "cfg": 7.0, "sampler_name": "euler", "scheduler": "normal", "denoise": 1.0, "model": ["4", 0], "positive": ["1", 0], "negative": ["5", 0], "latent_image": ["2", 0]}},
+  "4": {"class_type": "CheckpointLoaderSimple", "inputs": {"ckpt_name": "AnythingV5V3_v5PrtRE.safetensors"}},
+  "5": {"class_type": "CLIPTextEncode", "inputs": {"text": "lowres, bad anatomy, bad hands, text, watermark, blurry", "clip": ["4", 1]}},
+  "6": {"class_type": "VAEDecode", "inputs": {"samples": ["3", 0], "vae": ["4", 2]}},
+  "7": {"class_type": "SaveImage", "inputs": {"filename_prefix": "keyframe", "images": ["6", 0]}}
+}

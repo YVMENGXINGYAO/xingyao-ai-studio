@@ -1,0 +1,30 @@
+# Generated build artifacts
+app/out/
+app/base.apk
+**/*.idsig
+*.keystore
+*.jks
+
+# Local SDK, models and runtimes (do not commit)
+app/android-sdk/
+app/comfy/
+app/ComfyUI-GGUF/
+app/*.zip
+app/*.7z
+app/7zr.exe
+tts-clone/
+
+# Backend runtime data
+app/backend/__pycache__/
+**/__pycache__/
+*.pyc
+app/backend/outputs/
+app/backend/temp/
+app/backend/drafts/
+
+# Editors / OS
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+*.log
